@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Lars Simulator v0.52</title>
+<title>Lars Simulator v0.62 — Bossfight</title>
 <style>
 :root{--yellow:#ffe14d;--red:#c4160a;--ink:#111;color-scheme:dark}
 *{box-sizing:border-box}
@@ -168,6 +168,7 @@ body.lore-mode #leaderboardTable th,body.lore-mode #leaderboardTable td{border-c
 #sandboxPanel button,#sandboxPanel select{min-height:27px;padding:5px 8px;background:#17241b;border:1px solid #496b52;border-radius:3px;color:#d9f4df;font:700 10px Arial,sans-serif;cursor:pointer}
 #sandboxPanel button:hover{background:#24452d;border-color:#78b88b}
 #sandboxPanel select{font-weight:400;cursor:pointer}
+#sandboxNiekCurrent{color:#e7c99b;border-left:1px solid #5b4b37;padding-left:8px}
 .sandbox-tag{font:700 9px Arial,sans-serif;letter-spacing:.12em;color:#8ee5a8}
 @media(max-width:780px){#sandboxPanel{grid-column:1/-1}}
 
@@ -264,6 +265,16 @@ body.lore-mode #nicknameWrap:focus-within::after{background:linear-gradient(90de
 @media(max-width:780px){#gameLayout{grid-template-columns:minmax(0,1fr) 220px;grid-template-areas:"game side" "controls controls";gap:10px}#fsSide{min-height:100%}}
 @media(max-width:540px){#gameLayout{grid-template-columns:minmax(0,1fr);grid-template-areas:"game" "side" "controls";gap:9px}#fsSide{width:100%;gap:10px}#modeTabs{max-width:300px;align-self:center}#playerProfile,#leaderboardPanel{max-width:100%}#leaderboardTable th:last-child,#leaderboardTable td:last-child{width:80px}}
 
+
+/* Bossfight is a deliberate visual branch of the main game. */
+body.boss-mode{display:block;padding:0;margin:0;overflow:hidden;background:#09070a;gap:0}
+body.boss-mode h1,body.boss-mode #controlsPanel,body.boss-mode #fsSide,body.boss-mode #watermark,body.boss-mode #version,body.boss-mode #hint{display:none!important}
+body.boss-mode #gameLayout{display:block;width:100vw;height:100vh;max-width:none;margin:0;padding:0}
+body.boss-mode #gameColumn{width:100vw;height:100vh;margin:0;padding:0}
+body.boss-mode #wrap{width:100vw;height:100vh;aspect-ratio:auto;border:0;box-shadow:none;background:#08070b}
+body.boss-mode canvas{width:100%;height:100%;image-rendering:pixelated;cursor:none}
+body.boss-mode #endRunBtn{display:none!important}
+
 </style>
 </head>
 <body>
@@ -303,6 +314,17 @@ body.lore-mode #nicknameWrap:focus-within::after{background:linear-gradient(90de
       <button type="button" id="sandboxSpawnItem">SPAWN ITEM</button>
       <button type="button" id="sandboxSpawnRat">SPAWN RUBIN</button>
       <button type="button" id="sandboxSpawnOwen">SPAWN OWEN</button>
+      <span class="sandbox-tag">NIEK</span>
+      <button type="button" id="sandboxNiekToggle">REMOVE NIEK</button>
+      <select id="sandboxNiekMode" aria-label="Niek behaviour mode">
+        <option value="roaming">ROAMING</option>
+        <option value="watching">WATCHING</option>
+        <option value="pursuit">PURSUIT</option>
+        <option value="ambush">AMBUSH</option>
+      </select>
+      <button type="button" id="sandboxSetNiekMode">SET MODE</button>
+      <button type="button" id="sandboxNiekAuto">AUTO MODE</button>
+      <span id="sandboxNiekCurrent" class="sandbox-tag">CURRENT: ROAMING</span>
     </div>
   </main>
   <aside id="fsSide">
@@ -344,7 +366,7 @@ body.lore-mode #nicknameWrap:focus-within::after{background:linear-gradient(90de
     </section>
   </aside>
 </div>
-<div id="version">v0.52 · bugs included</div>
+<div id="version">v0.62 · bugs included</div>
 <a id="watermark" href="https://sites.google.com/view/blazewingz/home" target="_blank" rel="noopener noreferrer">bit.ly/blazewingz</a>
 <script>
 /* =========================================================
@@ -382,7 +404,7 @@ function larsFrame() {
   lc.clearRect(0, 0, 256, 256);
   const f = seenT > 0 ? 'flash' : (L.st === 'chase' && L.d < 9 ? 'near' : 'idle');
   if (L.knocked && IMG.idle) {
-    // The cheat-code hit is deliberately arcade-like: Lars tips over, with no graphic detail.
+    // The knockdown animation is deliberately arcade-like, with no graphic detail.
     const fall = clamp(L.knockT / .42, 0, 1);
     lc.save(); lc.translate(128, 128); lc.rotate(fall * Math.PI / 2);
     lc.drawImage(IMG.idle, -128, -128, 256, 256); lc.restore();
@@ -657,6 +679,20 @@ function silencePersistentAudio() {
     if (window.speechSynthesis) speechSynthesis.cancel();
   } catch (e) {}
 }
+function niekJumpscareSound() {
+  // A close, dry snap followed by a descending, breathy scrape. Kept distinct from Lars.
+  noise(.22, .72);
+  thud(.82, 0);
+  sh(.48, .52, 'bandpass', 1650, 170, 1.15, 0, .003);
+  sh(.32, .30, 'highpass', 2450, 620, .9, 0, .006);
+  try {
+    const n = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(210, n);
+    o.frequency.exponentialRampToValueAtTime(36, n + .58);
+    g.gain.setValueAtTime(.34, n); g.gain.exponentialRampToValueAtTime(.001, n + .6);
+    o.connect(g).connect(masterG); o.start(n); o.stop(n + .61);
+  } catch (e) {}
+}
 function jumpscareSound() {
   // Short, physical impact rather than an arcade sting.
   noise(.42, .62);
@@ -763,11 +799,11 @@ function jitter(x, y, r) {                      // a random nearby floor spot (s
 
 /* ---------- State ---------- */
 const P = { x: 3, y: 3, a: 0, vx: 0, vy: 0, stam: 100, tired: false, fov: 1.1, fv: 1.1, bobP: 0, bm: 0, blinkT: -1, blinkInterval: 3, squintBlinkT: 0, crouching: false, crouchAmount: 0, jumpZ: 0, jumpV: 0, jumpFov: 0, eyeHold: 0, lookBack: 0, lookFov: 0, energyBonus: 0, eyeBonus: 0, inLocker: false, lockerDetected: false, activeLocker: null, lockerView: false };
-let L, gens, dist = new Int16Array(N * N), cheatWall = null;
+let L, gens, niek = null, dist = new Int16Array(N * N);
 let state = 'title', t = 0, light = 1, bob = 0, msg = '', msgT = 0, time = 0, endT = 0, fixed = 0, fogD = 10;
 let playerHealth = 100, hurtFlash = 0, hitShakeT = 0, hitShakePower = 0, larsContacting = false;
 let wakeT = 30, clankT = 0, near = null, fixing = null, seenT = 0, routeT = 0, blackT = 0, blackIn = 30, shoutT = 8, hearT = 0, quip = '';
-let speechCaption = '', speechCaptionTimer = 0, speechCaptionToken = 0, ambientBreathT = 0, deathAside = '';
+let speechCaption = '', speechCaptionTimer = 0, speechCaptionToken = 0, ambientBreathT = 0, deathAside = '', deathSource = 'lars';
 let endlessRealTime = 0, endlessCampTime = 0, endlessCampX = 0, endlessCampY = 0, endlessLastCampPing = -999, endlessNextLockerProbe = 18, endlessRunSubmitted = false, endlessCycle = 0, endlessGeneratorsFixedTotal = 0;
 const zbuf = new Float32Array(RW), keys = {}, cam = { dx: 1, dy: 0 };
 const DEFAULT_BINDS = {
@@ -777,6 +813,27 @@ const DEFAULT_BINDS = {
 const BIND_STORAGE_KEY = 'lars-simulator-keybinds-v17';
 const FOV_STORAGE_KEY = 'lars-simulator-fov-v1';
 const PROGRESS_STORAGE_KEY = 'lars-simulator-progress-v1';
+const NIEK_PROFILE_STORAGE_KEY = 'lars-simulator-niek-profile-v1';
+function sanitiseNiekProfile(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const n = value => Math.max(0, Math.min(5000, Math.floor(Number(value) || 0)));
+  const routes = {};
+  if (source.routes && typeof source.routes === 'object') {
+    for (const [key, value] of Object.entries(source.routes).slice(0, 18)) {
+      if (/^\d+:\d+$/.test(key)) routes[key] = n(value);
+    }
+  }
+  return {
+    version: 1, runs: n(source.runs), spotted: n(source.spotted), deterred: n(source.deterred),
+    approaches: n(source.approaches), hiding: n(source.hiding), rearChecks: n(source.rearChecks),
+    routes
+  };
+}
+function loadNiekProfile() {
+  try { return sanitiseNiekProfile(JSON.parse(localStorage.getItem(NIEK_PROFILE_STORAGE_KEY) || 'null')); }
+  catch (e) { return sanitiseNiekProfile(null); }
+}
+let niekProfile = loadNiekProfile(), niekRunStats = null;
 const NICKNAME_STORAGE_KEY = 'lars-simulator-nickname-v1';
 const LEADERBOARD_ENDPOINT = 'https://script.google.com/macros/s/AKfycby05WfM7bGAfiW4rWoEp95UvzbqY5qMfgtMZwQ-oRVgnHh6v6uF0hDdz-tijRXbIFN4/exec';
 const LEADERBOARD_API_VERSION = 'lars-endless-jsonp-v3';
@@ -1115,7 +1172,7 @@ function renderModeSelector() {
   const loreTheme = selectedMode === 'lore';
   document.body.classList.toggle('lore-mode', loreTheme);
   document.querySelector('h1').textContent = loreTheme ? 'L A R S  /  OBSERVATION' : 'LARS SIMULATOR';
-  document.title = loreTheme ? 'OBSERVATION FAILURE · LARS SIMULATOR' : 'Lars Simulator v0.52';
+  document.title = loreTheme ? 'OBSERVATION FAILURE · LARS SIMULATOR' : 'Lars Simulator v0.62';
   const selectorTitle = document.getElementById('modeSelectorTitle');
   if (selectorTitle) selectorTitle.textContent = loreTheme ? 'CONTAINMENT STATUS' : 'Game mode';
   const rows = document.querySelectorAll('#controlsPanel .bind-row');
@@ -1137,6 +1194,48 @@ function syncSandboxTools() {
   panel.hidden = !(sandboxUnlocked && selectedMode === 'sandbox' && state === 'play');
   const toggle = document.getElementById('sandboxLarsBtn');
   if (toggle) toggle.textContent = sandboxLarsEnabled ? 'DISABLE LARS' : 'ENABLE LARS';
+  const niekToggle = document.getElementById('sandboxNiekToggle');
+  if (niekToggle) niekToggle.textContent = niek ? 'REMOVE NIEK' : 'SPAWN NIEK';
+  syncSandboxNiekReadout();
+}
+function syncSandboxNiekReadout() {
+  const label = document.getElementById('sandboxNiekCurrent');
+  if (!label) return;
+  if (!niek) { label.textContent = 'NIEK: NOT SPAWNED'; return; }
+  const stateName = String(niek.state || 'roaming').toUpperCase();
+  const activityNames = {
+    pauseRoam:'IDLE / LISTENING', wander:'ROAMING', inspectFind:'SEARCHING',
+    visitVending:'INVESTIGATING MACHINE', investigate:'INVESTIGATING OBJECT',
+    investigateNoise:'FOLLOWING SOUND', observe:'WATCHING', standoff:'STARE-DOWN',
+    retreat:'RETREATING', retreatPause:'HIDING', pausePeripheral:'REPOSITIONING',
+    chooseCover:'CHOOSING COVER', stalk:'STALKING', pauseCover:'WAITING IN COVER',
+    peek:'PEEKING', withdraw:'WITHDRAWING', returnCover:'RETURNING TO COVER',
+    commit:'COMMITTING', charge:'ATTACKING', capture:'CAPTURE',
+    investigateLocker:'CHECKING LOCKER', avoidLars:'AVOIDING LARS'
+  };
+  const action = activityNames[niek.activity] || String(niek.activity || 'IDLE').replace(/([A-Z])/g,' $1').toUpperCase();
+  const modeText = niek.sandboxModeOverride
+    ? 'MANUAL: ' + stateName + ' · ' + action
+    : 'AUTO: ' + stateName + ' · ' + action;
+  if (label.textContent !== modeText) label.textContent = modeText;
+}
+function sandboxSetNiekMode(mode) {
+  if (selectedMode !== 'sandbox' || state !== 'play') return;
+  if (!niek) initNiekRun();
+  if (!niek) return;
+  niek.sandboxModeOverride = mode;
+  const now = niek.activityT;
+  niek.capture = null; niek.path=[]; niek.pathIndex=0;
+  niek.lastKnownX=P.x; niek.lastKnownY=P.y; niek.lastSeenAt=now;
+  niek.confidence = mode==='roaming'?.16:mode==='watching'?.68:mode==='pursuit'?.82:1;
+  niek.stateT=0; niek.waitT=0; niek.spottedT=0; niek.lockerKnown=null;
+  if (mode==='roaming') { niek.state='roaming'; niek.activity='pauseRoam'; niek.waitT=.1; }
+  else if (mode==='watching') { niek.state='watching'; niek.activity='observe'; niek.waitT=1.6; niek.a=Math.atan2(P.y-niek.y,P.x-niek.x); }
+  else if (mode==='pursuit') { niekEnterPursuit(); }
+  else if (mode==='ambush') { niek.state='ambush'; niek.activity='commit'; niek.waitT=.42; niek.ambushLostT=0; niek.a=Math.atan2(P.y-niek.y,P.x-niek.x); }
+  else return;
+  syncSandboxNiekReadout();
+  say('NIEK: ' + mode.toUpperCase(),1.2);
 }
 function sandboxSpawnPoint() {
   const angles = [P.a, P.a + .45, P.a - .45, P.a + .9, P.a - .9, P.a + Math.PI];
@@ -1173,8 +1272,46 @@ document.getElementById('sandboxSpawnOwen').addEventListener('click', () => {
   if (owen) { say('OWEN IS ALREADY HERE.', 1.2); return; }
   if (!spawnOwen(true)) say('NO CLEAR SPOT FOR OWEN.', 1.2);
 });
+document.getElementById('sandboxNiekToggle').addEventListener('click', () => {
+  if (selectedMode !== 'sandbox' || state !== 'play') return;
+  if (niek) { niek=null; say('NIEK REMOVED.',1.2); }
+  else { initNiekRun(true); say('NIEK SPAWNED.',1.2); }
+  syncSandboxTools();
+});
+document.getElementById('sandboxSetNiekMode').addEventListener('click', () => {
+  sandboxSetNiekMode(document.getElementById('sandboxNiekMode').value);
+});
+document.getElementById('sandboxNiekAuto').addEventListener('click', () => {
+  if (selectedMode !== 'sandbox' || state !== 'play' || !niek) return;
+  const wasCommitted = niek.state === 'ambush' || !!niek.capture;
+  niek.sandboxModeOverride = null;
+  niek.capture = null;
+  niek.path = []; niek.pathIndex = 0;
+  niek.stareT = 0; niek.stareTriggered = false; niek.peripheralT = 0;
+  if (wasCommitted) {
+    niek.state = 'watching';
+    niek.activity = niekPickCover(P.x, P.y, true) ? 'retreat' : 'observe';
+    niek.confidence = Math.min(niek.confidence, .38);
+    niek.retreatUntil = niek.activityT + rand(5, 7);
+  } else if (niek.state === 'pursuit') {
+    niek.activity = 'chooseCover';
+  } else if (niek.state === 'roaming') {
+    niek.activity = 'pauseRoam';
+  } else {
+    niek.state = 'watching';
+    niek.activity = 'observe';
+  }
+  niek.stateT = 0;
+  niek.waitT = rand(.8, 1.5);
+  syncSandboxNiekReadout();
+  say('NIEK: AUTONOMOUS', 1.2);
+});
+document.getElementById('sandboxNiekMode').addEventListener('change', e => {
+  if (selectedMode==='sandbox' && state==='play') sandboxSetNiekMode(e.target.value);
+});
 function recordModeWin() {
   if (selectedMode === 'sandbox') return;
+  commitNiekRunProfile();
   const entry = modeProgress[selectedMode];
   entry.wins++;
   if (entry.best == null || time < entry.best) entry.best = time;
@@ -1205,6 +1342,7 @@ document.querySelectorAll('[data-mode]').forEach(button => button.addEventListen
 document.getElementById('endRunBtn').addEventListener('click', () => {
   if (state !== 'play') return;
   if (!window.confirm('End this run and return to the game mode menu?')) return;
+  commitNiekRunProfile();
   if (selectedGameMode === 'Endless') submitEndlessRun();
   state = 'title'; endT = 0; panelOpen = false; zoomHeld = false;
   for (const code in keys) keys[code] = false;
@@ -1356,7 +1494,7 @@ syncFovControl();
 
 function hasLocalSaveData() {
   try {
-    const hasProgress = [PROGRESS_STORAGE_KEY, BIND_STORAGE_KEY, FOV_STORAGE_KEY]
+    const hasProgress = [PROGRESS_STORAGE_KEY, BIND_STORAGE_KEY, FOV_STORAGE_KEY, NIEK_PROFILE_STORAGE_KEY]
       .some(key => localStorage.getItem(key) !== null);
     const storedNickname = localStorage.getItem(NICKNAME_STORAGE_KEY) || '';
     const hasCustomNickname = !!storedNickname && !/^Guest_\d{3}$/.test(storedNickname);
@@ -1383,6 +1521,7 @@ function saveKeyPayload() {
       modes: modeProgress
     },
     keybinds: savedBinds,
+    niekProfile: sanitiseNiekProfile(niekProfile),
     fov: Number.isFinite(storedFov) && storedFov > 0 ? storedFov : baseFov
   };
 }
@@ -1454,6 +1593,7 @@ function validateAndImportSaveKey(rawKey) {
   localStorage.setItem(BIND_STORAGE_KEY, JSON.stringify(candidateBinds));
   localStorage.setItem(FOV_STORAGE_KEY, String(fov));
   localStorage.setItem(NICKNAME_STORAGE_KEY, restored.nickname);
+  if (payload.niekProfile) localStorage.setItem(NIEK_PROFILE_STORAGE_KEY, JSON.stringify(sanitiseNiekProfile(payload.niekProfile)));
   window.location.reload();
 }
 function refreshSaveKeyUI() {
@@ -1505,25 +1645,25 @@ document.getElementById('resetData').addEventListener('click', () => {
     localStorage.removeItem(BIND_STORAGE_KEY);
     localStorage.removeItem(FOV_STORAGE_KEY);
     localStorage.removeItem(NICKNAME_STORAGE_KEY);
+    localStorage.removeItem(NIEK_PROFILE_STORAGE_KEY);
   } catch(e) {}
   window.location.reload();
 });
-const cheatSign = document.createElement('canvas'); cheatSign.width = 128; cheatSign.height = 40; const cheatSignCtx = cheatSign.getContext('2d'); cheatSignCtx.fillStyle = '#241e17'; cheatSignCtx.fillRect(0,0,128,40); cheatSignCtx.strokeStyle = '#897b58'; cheatSignCtx.strokeRect(1,1,126,38); cheatSignCtx.fillStyle = '#d6c8a0'; cheatSignCtx.font = 'bold 15px monospace'; cheatSignCtx.textAlign = 'center'; cheatSignCtx.fillText('SSADAD',64,25);
-let invincibleCheat = false;
-let vk = RH, cameraHeight = .5, zoomAmount = 0, zoomHeld = false, zoomScale = 1.0, shotgun = false, cheatBuffer = '', shotCooldown = 0, shotFlash = 0, ev = { dashT: -99, backT: -99, sprintT: -99, fixT: -99, blink: null, spot: '' };
+let vk = RH, cameraHeight = .5, zoomAmount = 0, zoomHeld = false, zoomScale = 1.0, shotgun = false, shotCooldown = 0, shotFlash = 0, ev = { dashT: -99, backT: -99, sprintT: -99, fixT: -99, blink: null, spot: '' };
 const say = (s, d = 2.5) => { if (String(s).startsWith('FOV')) { msg = s; msgT = d; } };   // on-screen text is mostly gone on purpose
 const SEEN = ['SEEN. skill issue.', 'LARS SPOTTED YOU. THIS IS NOT A DRILL.', 'he saw you. he is so excited.', 'lars wants to be friends (violently)', 'LARS.EXE HAS STARTED'];
 const QUIPS = ['You blinked. Classic.', 'Lars was only thirsty.', 'Lars would like a word. And also your face.', 'Have you tried not being caught?', 'Lars says hi.', 'Hydrate or diedrate.'];
 
 function start() {
+  document.body.classList.remove('boss-mode'); bossMusicStop(); boss=null;
   if (selectedMode === 'sandbox' && !sandboxUnlocked) { selectedMode = 'normal'; }
-  audio(); genLevel(); buildFloor(); lockerUse = null; nearLocker = null; P.inLocker = false; P.lockerDetected = false; P.activeLocker = null; P.lockerView = false; owen = null; owenSpawnUsed = false; owenSpawnCheck = rand(42, 78); cheatWall = null; if (Math.random() < .1) { const options = FLOORS.filter(([x,y]) => Math.hypot(x - SPAWN[0], y - SPAWN[1]) > 5 && Math.hypot(x - EXIT.x, y - EXIT.y) > 3 && GEN_POS.every(([gx,gy]) => Math.hypot(x-gx,y-gy) > 2) && [[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy]) => map[(y|0)+dy]?.[(x|0)+dx] !== '.')); if (options.length) { const [sx,sy] = pick(options); const sides = [[1,0],[-1,0],[0,1],[0,-1]].filter(([dx,dy]) => map[(sy|0)+dy]?.[(sx|0)+dx] !== '.'); const [dx,dy] = pick(sides); cheatWall = [sx + dx*.38, sy + dy*.38]; } } P.x = SPAWN[0]; P.y = SPAWN[1]; P.a = 0; P.vx = P.vy = 0; P.inLocker = false; P.lockerDetected = false; P.activeLocker = null; P.lockerView = false; lockerUse = null; nearLocker = null; P.stam = 100; playerHealth = 100; hurtFlash = 0; hitShakeT = 0; hitShakePower = 0; larsContacting = false; P.tired = false; P.bm = 0; P.blinkT = -1; P.squintBlinkT = 0; P.crouching = false; P.crouchAmount = 0; P.jumpZ = P.jumpV = P.jumpFov = 0; P.eyeHold = 0; P.lookBack = 0; P.lookFov = 0; P.energyBonus = 0; P.eyeBonus = 0; P.blinkInterval = (selectedMode === 'extreme' || selectedMode === 'lore') ? rand(5, 7) : rand(7, 9); P.blinkMode = 'normal'; speechCaption = ''; speechCaptionTimer = 0; ambientBreathT = rand(5, 9); cameraHeight = .5; zoomAmount = 0; zoomHeld = false; zoomScale = 1.0; lockerHeartbeatT = 0; lockerBobT = 0; jeckOverlayT = 0; shotgun = false; cheatBuffer = ''; shotCooldown = shotFlash = 0;
+  audio(); genLevel(); buildFloor(); lockerUse = null; nearLocker = null; P.inLocker = false; P.lockerDetected = false; P.activeLocker = null; P.lockerView = false; owen = null; owenSpawnUsed = false; owenSpawnCheck = rand(42, 78); P.x = SPAWN[0]; P.y = SPAWN[1]; P.a = 0; P.vx = P.vy = 0; P.inLocker = false; P.lockerDetected = false; P.activeLocker = null; P.lockerView = false; lockerUse = null; nearLocker = null; P.stam = 100; playerHealth = 100; hurtFlash = 0; hitShakeT = 0; hitShakePower = 0; larsContacting = false; P.tired = false; P.bm = 0; P.blinkT = -1; P.squintBlinkT = 0; P.crouching = false; P.crouchAmount = 0; P.jumpZ = P.jumpV = P.jumpFov = 0; P.eyeHold = 0; P.lookBack = 0; P.lookFov = 0; P.energyBonus = 0; P.eyeBonus = 0; P.blinkInterval = (selectedMode === 'extreme' || selectedMode === 'lore') ? rand(5, 7) : rand(7, 9); P.blinkMode = 'normal'; speechCaption = ''; speechCaptionTimer = 0; ambientBreathT = rand(5, 9); cameraHeight = .5; zoomAmount = 0; zoomHeld = false; zoomScale = 1.0; lockerHeartbeatT = 0; lockerBobT = 0; jeckOverlayT = 0; shotgun = false; shotCooldown = shotFlash = 0;
   torchOn = false; torchBaseBattery = 20; torchBonusBattery = 0; torchBattery = 20; torchPower = 0; torchFlicker = 1; nearBattery = false; inventory = [null, null, null]; selectedInventorySlot = 0;
   gens = GEN_POS.slice(0, selectedMode === 'lore' ? 6 : selectedMode === 'extreme' ? 5 : 4).map(([x, y]) => ({ x, y, p: 0, done: false, zone: zoneForPosition(x, y), hw: .205, hd: .145, height: .36, bodyScale: 1, heightScale: 1, ...propOrientationAt(x, y) }));
   for (const [x, y] of SHUTTERS) map[y][x] = 'D';
   L = { x: LSPAWN[0], y: LSPAWN[1], a: 0, st: selectedMode === 'lore' ? 'patrol' : 'sleep', tx: 0, ty: 0, lx: 0, ly: 0, lostT: 0, waitT: 0, searchPasses: 0, stepT: 0, d: 99, sees: false, mom: 0, watching: false, rel: 0, gait: 0, pauseT: 0, fuse: false, knocked: false, knockT: 0, flashStun: 0, flashDaze: 0, flashTagged: false, flashStunUsed: false, chairProp: false, loreRouteT: 0, lastSeenX: LSPAWN[0], lastSeenY: LSPAWN[1], loreTargetX: LSPAWN[0], loreTargetY: LSPAWN[1], loreMode: selectedMode === 'lore' ? 'roam' : 'idle', loreSearchT: 0, lorePauseT: 0 };
   ev = { dashT: -99, backT: -99, sprintT: -99, fixT: -99, blink: null, spot: '' }; P.fov = P.fv = baseFov; sandboxLarsEnabled = selectedMode !== 'sandbox'; if (selectedMode === 'lore') { const [lx, ly] = chooseLoreWaypoint(L.x, L.y, 2.2, 4.8); L.loreTargetX = lx; L.loreTargetY = ly; L.lastSeenX = L.x; L.lastSeenY = L.y; route(lx, ly); L.sees = false; }
-  fixed = 0; time = 0; endlessRealTime = 0; endlessCampTime = 0; endlessCampX = P.x; endlessCampY = P.y; endlessLastCampPing = -999; endlessNextLockerProbe = 18; endlessRunSubmitted = false; endlessCycle = 0; endlessGeneratorsFixedTotal = 0; power = selectedMode !== 'lore'; light = power ? 1 : .12; fuseP = 0; fxT = punch = pvel = slowT = snapT = 0; panelOpen = false; wakeT = selectedGameMode === 'Endless' ? 12 : selectedMode === 'extreme' ? 22 : selectedMode === 'lore' ? 0 : 30; blackT = 0; blackIn = selectedMode === 'extreme' ? rand(38, 55) : rand(55, 75); seenT = 0; shoutT = 8; loreAmbientT = rand(3, 6); loreHeartbeatT = rand(1.8, 3.2); deathAside = ''; state = 'play';
+  fixed = 0; time = 0; endlessRealTime = 0; endlessCampTime = 0; endlessCampX = P.x; endlessCampY = P.y; endlessLastCampPing = -999; endlessNextLockerProbe = 18; endlessRunSubmitted = false; endlessCycle = 0; endlessGeneratorsFixedTotal = 0; power = selectedMode !== 'lore'; light = power ? 1 : .12; fuseP = 0; fxT = punch = pvel = slowT = snapT = 0; panelOpen = false; wakeT = selectedGameMode === 'Endless' ? 12 : selectedMode === 'extreme' ? 22 : selectedMode === 'lore' ? 0 : 30; blackT = 0; blackIn = selectedMode === 'extreme' ? rand(38, 55) : rand(55, 75); seenT = 0; shoutT = 8; loreAmbientT = rand(3, 6); loreHeartbeatT = rand(1.8, 3.2); deathAside = ''; deathSource = 'lars'; initNiekRun(); state = 'play';
   if (selectedMode === 'lore') { say('DO NOT LOOK AWAY.', 3.5); sh(.8, .08, 'lowpass', 92, 34, 2.8, 0, .08); }
   else say(selectedGameMode === 'Endless' ? 'ENDLESS: SURVIVE. REPAIRS ADD A MINUTE.' : selectedMode === 'extreme' ? 'EXTREME: FIX ALL 5 GENERATORS. LARS IS ALREADY CLOSER.' : selectedMode === 'sandbox' ? 'SANDBOX: YOU ARE INVINCIBLE.' : 'Fix all 4 generators. Lars is asleep. DO NOT WAKE LARS.', 5);
   renderModeSelector(); syncSandboxTools();
@@ -2241,6 +2381,7 @@ function wakeUp(why, x, y) {
   L.st = 'search'; L.lx = x; L.ly = y; route(x, y); say(why, 3); noise(.8, .3); beep(90, .9, 'sawtooth', .15, 40); shout(1, ['Lars', 'Larrrrs']);
 }
 function heard(x, y, r) {                      // noise draws him in (he only hears you, he does not know where you are)
+  niekHearNoise(x, y, r);
   if (L.st === 'chase') return;
   const d = Math.hypot(L.x - x, L.y - y); [x, y] = jitter(x, y, 2.2);   // noise is never pinpoint
   if (L.st === 'sleep') { if (d < r + 4) wakeUp('LARS HEARD THAT. HE IS UP.', x, y); }
@@ -2315,16 +2456,21 @@ function getDeathAside() {
   ]);
 }
 
-function finishPlayerDeath(aside) {
+function finishPlayerDeath(aside, source = 'lars') {
   if (state !== 'play') return;
+  commitNiekRunProfile();
   if (selectedGameMode === 'Endless') submitEndlessRun();
+  deathSource = source === 'niek' ? 'niek' : 'lars';
   deathAside = aside || getDeathAside();
-  state = 'dead'; endT = 0; quip = pick(QUIPS); speechCaptionTimer = 0;
-  silencePersistentAudio(); jumpscareSound();
+  state = 'dead'; endT = 0;
+  quip = deathSource === 'niek' ? pick(['He had been closer than you thought.','You only noticed him when it was too late.','He waited for you to look elsewhere.']) : pick(QUIPS);
+  speechCaptionTimer = 0;
+  silencePersistentAudio();
+  if (deathSource === 'niek') niekJumpscareSound(); else jumpscareSound();
   if (document.exitPointerLock) document.exitPointerLock();
 }
 function damagePlayer(amount, source = 'impact') {
-  if (state !== 'play' || selectedMode === 'sandbox' || invincibleCheat || amount <= 0) return 0;
+  if (state !== 'play' || selectedMode === 'sandbox' || amount <= 0) return 0;
   const before = playerHealth;
   playerHealth = clamp(playerHealth - amount, 0, 100);
   const applied = before - playerHealth;
@@ -2346,7 +2492,7 @@ function updateLarsContactDamage(dt) {
   L.d = Math.hypot(L.x - P.x, L.y - P.y);
   if (P.inLocker) { larsContacting = false; return; }
   const contactRange = selectedMode === 'lore' ? .68 : .64;
-  const touching = state === 'play' && selectedMode !== 'sandbox' && !invincibleCheat
+  const touching = state === 'play' && selectedMode !== 'sandbox'
     && L.st !== 'sleep' && !L.knocked && L.flashStun <= 0 && P.jumpZ < .42 && L.d < contactRange;
   if (!touching) { larsContacting = false; return; }
   if (!larsContacting) {
@@ -2361,16 +2507,15 @@ function updateLarsContactDamage(dt) {
 function fireShot() {
   if (!shotgun || state !== 'play' || shotCooldown > 0) return;
   shotCooldown = .62; shotFlash = .16;
-  // Stylised arcade sound and a short screen flash; this is a purely fictional game effect.
-  beep(105, .16, 'sawtooth', .19, 42); noise(.11, .16); thud(.09, 0);
+  // Reuse the layered boss weapon report so the opening shot and boss shots sound consistent.
+  bossSfx('shot');
   if (!L || L.knocked) return;
   const aim = Math.atan2(L.y - P.y, L.x - P.x);
   const viewA = P.a;
   const delta = Math.atan2(Math.sin(aim - viewA), Math.cos(aim - viewA));
   if (L.d < 14 && Math.abs(delta) < .24 && los(P.x, P.y, L.x, L.y)) {
-    L.knocked = true; L.knockT = 0; L.st = 'knocked'; L.sees = false; L.fuse = false; L.mom = 0;
-    msg = ''; msgT = 0;
-    shout(.62, ['ow']);
+    beginBossIntro();
+    return;
   } else {
     msg = 'MISS.'; msgT = 1;
   }
@@ -2488,6 +2633,10 @@ jeckAudio.volume = .9;
 function playJeckSound() {
   try { jeckAudio.pause(); jeckAudio.currentTime = 0; const p = jeckAudio.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
 }
+const NIEK_CHARACTER_URL = 'https://raw.githubusercontent.com/blazewingz/lars-simulator/main/assets/characters/bracken.png';
+const niekCharacterImage = new Image();
+niekCharacterImage.crossOrigin = 'anonymous';
+niekCharacterImage.src = NIEK_CHARACTER_URL;
 const OWEN_IMAGE_URL = 'https://raw.githubusercontent.com/blazewingz/lars-simulator/main/assets/characters/shrek.png';
 const owenImage = new Image();
 owenImage.crossOrigin = 'anonymous';
@@ -2537,7 +2686,7 @@ function spawnOwen(force = false) {
 function resolveOwenImpact() {
   if (P.inLocker || !owen || owen.hitPlayer) return;
   owen.hitPlayer = true;
-  if (selectedMode === 'sandbox' || invincibleCheat) {
+  if (selectedMode === 'sandbox') {
     fxT = Math.max(fxT, .45); msg = 'OWEN RAM TEST · NO DAMAGE'; msgT = 1.2;
     thud(.3, 0); noise(.12, .12);
   } else {
@@ -2709,6 +2858,15 @@ function updateLars(dt) {
   const patrolCone = L.st === 'patrol' ? 1.52 : L.st === 'search' ? 1.38 : 1.22;
   const inSightCone = Math.abs(facing) < patrolCone * (P.crouching ? .78 : 1);
   L.sees = P.inLocker && !P.lockerDetected ? false : P.inLocker && P.lockerDetected ? L.d < 5.6 : L.d < sightRange && inSightCone && los(L.x, L.y, P.x, P.y);
+  if (niek && !niek.capture && L.st === 'chase' && Math.hypot(L.x-niek.x,L.y-niek.y)<4.6 &&
+      los(L.x,L.y,niek.x,niek.y) && Math.random()<dt*.075) {
+    L.niekDiversionT = rand(1.8,2.8);
+  }
+  if (L.niekDiversionT > 0 && niek && !niek.capture) {
+    L.niekDiversionT = Math.max(0,L.niekDiversionT-dt);
+    L.sees = false; L.st = 'search'; L.lx = niek.x; L.ly = niek.y; L.lostT = 0;
+    if (routeT <= 0) { route(niek.x,niek.y); routeT = .35; }
+  }
   if (L.sees) { if (L.st !== 'chase') spotted(); L.lx = P.x; L.ly = P.y; L.lostT = 0; }
   else if (L.st === 'chase' && (L.lostT += dt) > (selectedGameMode === 'Endless' ? Math.max(1.15, 3 - endlessHeat * 1.55) : 3)) { L.st = 'search'; L.waitT = 0; L.searchPasses = 0; route(L.lx, L.ly); say('he lost you... for now.', 2.5); beep(300, .5, 'sine', .08, 150); }
   if (seenT > 0) { seenT -= dt; return; }                                    // he freezes for a split second when he spots you
@@ -2763,8 +2921,1166 @@ function updateLars(dt) {
 }
 
 
+
+/* ---------- Niek: independent routine, observation, cover-stalking and ambush ---------- */
+function niekProfileStyle() {
+  const p = sanitiseNiekProfile(niekProfile);
+  const threat = p.approaches;
+  const caution = p.hiding + p.deterred * 2 + p.rearChecks;
+  if (threat >= caution + 5) return 'threat';
+  if (caution >= threat + 5) return 'nonThreat';
+  return 'minor';
+}
+function initNiekRun(forceVisible = selectedMode === 'sandbox') {
+  niek = null;
+  niekRunStats = { committed:false, spotted:0, deterred:0, approaches:0, hiding:0, rearChecks:0, routes:{}, sampleT:0, lastZone:'', wasLocker:false, wasLookingBack:false };
+
+  // Niek must never materialise beside or on top of the player. Only use
+  // validated floor positions with a clear collision radius and safe spacing.
+  const safeBase = ([x,y]) => {
+    const d = Math.hypot(x-P.x, y-P.y);
+    return d >= 6.25 && d <= 12.0 &&
+      free(x,y) && !solid(x,y) && !opaquePropBlocked(x,y) &&
+      Math.hypot(x-L.x,y-L.y) > 4.8 &&
+      Math.hypot(x-EXIT.x,y-EXIT.y) > 3.2 &&
+      GEN_POS.every(([gx,gy]) => Math.hypot(x-gx,y-gy) > 1.8) &&
+      lockers.every(l => Math.hypot(x-l.x,y-l.y) > 1.5) &&
+      vendingMachines.every(v => Math.hypot(x-v.x,y-v.y) > 1.3);
+  };
+  const hiddenCandidates = FLOORS.filter(([x,y]) =>
+    safeBase([x,y]) && niekNearbyWall(x,y) &&
+    !los(P.x,P.y,x,y) && niekViewRelationAt(x,y) === 0
+  );
+  // Sandbox's deliberately visible spawn is still kept well away from the player.
+  const visibleSandboxSpots = forceVisible ? FLOORS.filter(([x,y]) => {
+    if (!safeBase([x,y])) return false;
+    const a = Math.atan2(y-P.y,x-P.x)-P.a;
+    const angle = Math.abs(Math.atan2(Math.sin(a),Math.cos(a)));
+    return angle < .85 && los(P.x,P.y,x,y);
+  }) : [];
+  const pool = visibleSandboxSpots.length ? visibleSandboxSpots : hiddenCandidates;
+  let spawn = null, bestSpawnScore = Infinity;
+  const shuffled = pool.slice().sort(() => Math.random() - .5);
+  for (const [x,y] of shuffled.slice(0,120)) {
+    const path = niekGridPath(x,y,P.x,P.y);
+    if (!path || path.length < 5) continue;
+    const d = Math.hypot(x-P.x,y-P.y);
+    if (d < 6.25) continue;
+    const behind = -(Math.cos(P.a)*(x-P.x)+Math.sin(P.a)*(y-P.y))/Math.max(.1,d);
+    const score = path.length*.12 + Math.abs(d-8.0)*.22 - behind*.7 + Math.random()*.5;
+    if (score < bestSpawnScore) { bestSpawnScore = score; spawn = {x,y}; }
+  }
+
+  // If the generated map has no safe concealed tile, do not spawn Niek at all.
+  // A missing encounter is preferable to spawning inside the player.
+  if (!spawn) {
+    console.warn('[Niek] No safe spawn tile found; Niek omitted for this run.');
+    return false;
+  }
+
+  const profileStyle = niekProfileStyle();
+  const heardGuess = jitter(P.x,P.y,1.7);
+  niek = {
+    x:spawn.x, y:spawn.y, a:Math.atan2(P.y-spawn.y,P.x-spawn.x), state:'watching', activity:'observe',
+    confidence:.52, lastKnownX:heardGuess[0], lastKnownY:heardGuess[1], lastSeenAt:-999, lastHeardAt:0,
+    lastDirectionX:Math.cos(P.a), lastDirectionY:Math.sin(P.a), path:[], pathIndex:0, targetX:spawn.x, targetY:spawn.y,
+    stateT:0, activityT:0, thinkT:rand(.35,.7), waitT:rand(2.1,3.2), peekT:0, spottedT:0,
+    stepT:rand(.3,.8), gait:0, sampleT:0, lastPlayerX:P.x, lastPlayerY:P.y,
+    profileStyle, profileBias:profileStyle==='threat'?1:profileStyle==='nonThreat'?-1:0,
+    coverX:spawn.x, coverY:spawn.y, wasLocker:false, lockerKnown:null, lockerProbeT:0,
+    routeFailures:0, capture:null, captureInterruptT:rand(.7,1.2), larsCheckT:rand(1.5,2.5),
+    lastLarsX:L.x, lastLarsY:L.y, lastActivity:'', hoard:[], targetObject:null, targetMachine:null,
+    lastApproachStatT:-999, ambushLostT:0, ambientT:rand(4,7), bob:0,
+    huntCycles:0, spottedThisPursuit:false, opportunityT:0,
+    anger:0, stareT:0, stareTriggered:false, peripheralT:0, retreatUntil:0,
+    retreatLastPressureAt:-999, retreatNeedsRepath:false, retreatLegs:0, retreatPlanAt:-999,
+    lastCoverZone:'', approachHistory:[], lastSeenDirection:P.a, lastStalkTarget:null,
+    failedApproaches:0, chargeT:0, lastDirectLookAt:-999, awareness:0, soundMemory:[], nextAmbushAt:rand(12,20), stalkReplanT:rand(.25,.5), stalkIntelX:null, stalkIntelY:null
+  };
+
+  if (selectedMode === 'sandbox') {
+    niek.state='roaming'; niek.activity='pauseRoam'; niek.waitT=.6;
+    syncSandboxNiekReadout();
+  }
+  return true;
+}
+
+function commitNiekRunProfile() {
+  if (!niekRunStats || niekRunStats.committed) return;
+  niekRunStats.committed = true;
+  const s = niekRunStats, p = sanitiseNiekProfile(niekProfile);
+  p.runs = Math.min(5000,p.runs+1);
+  for (const key of ['spotted','deterred','approaches','hiding','rearChecks']) p[key] = Math.min(5000,p[key] + Math.max(0,Math.floor(Number(s[key])||0)));
+  for (const [key,value] of Object.entries(s.routes || {})) p.routes[key] = Math.min(5000,(p.routes[key]||0)+Math.min(12,Math.max(0,Math.floor(value))));
+  p.routes = Object.fromEntries(Object.entries(p.routes).sort((a,b)=>b[1]-a[1]).slice(0,18));
+  niekProfile = p;
+  try { localStorage.setItem(NIEK_PROFILE_STORAGE_KEY,JSON.stringify(p)); } catch(e) {}
+  refreshSaveKeyUI();
+}
+function niekGridPath(sx0,sy0,tx,ty,avoidPlayerSight=false) {
+  let sx=sx0|0,sy=sy0|0,gx=tx|0,gy=ty|0;
+  const valid=(x,y)=>map[y]?.[x]==='.'&&!opaquePropBlocked(x+.5,y+.5);
+  const nearCell=(x,y)=>FLOORS.filter(([fx,fy])=>valid(fx|0,fy|0))
+    .sort((a,b)=>Math.hypot(a[0]-(x+.5),a[1]-(y+.5))-Math.hypot(b[0]-(x+.5),b[1]-(y+.5)))[0];
+  const startWasValid=valid(sx,sy);
+  if(!startWasValid) {
+    const near=nearCell(sx,sy);if(!near)return null;sx=near[0]|0;sy=near[1]|0;
+  }
+  if(!valid(gx,gy)) {
+    const near=nearCell(tx,ty);if(!near)return null;gx=near[0]|0;gy=near[1]|0;
+  }
+  const total=N*N,prev=new Int32Array(total).fill(-1),q=new Int16Array(total),start=sy*N+sx,goal=gy*N+gx;
+  let head=0,tail=0;q[tail++]=start;prev[start]=start;
+  while(head<tail&&prev[goal]===-1) {
+    const id=q[head++],x=id%N,y=(id/N)|0;
+    for(const [dx,dy] of D4) {
+      const nx=x+dx,ny=y+dy,ni=ny*N+nx;
+      if(nx<1||ny<1||nx>=N-1||ny>=N-1||prev[ni]!==-1||!valid(nx,ny)||(avoidPlayerSight&&(los(P.x,P.y,nx+.5,ny+.5)||niekViewRelationAt(nx+.5,ny+.5)!==0)))continue;
+      prev[ni]=id;q[tail++]=ni;
+    }
+  }
+  if(prev[goal]===-1)return null;
+  const path=[[sx0,sy0]];
+  if(!startWasValid)path.push([sx+.5,sy+.5]);
+  const rev=[];let cur=goal;
+  while(cur!==start){rev.push([(cur%N)+.5,((cur/N)|0)+.5]);cur=prev[cur];}
+  rev.reverse();path.push(...rev);
+  const endX=valid(tx|0,ty|0)&&!opaquePropBlocked(tx,ty)?tx:gx+.5;
+  const endY=valid(tx|0,ty|0)&&!opaquePropBlocked(tx,ty)?ty:gy+.5;
+  const last=path[path.length-1];
+  if(!last||Math.hypot(last[0]-endX,last[1]-endY)>.16)path.push([endX,endY]);
+  return path;
+}
+function niekSetPath(tx,ty) {
+  if(!niek)return false;
+  const path=niekGridPath(niek.x,niek.y,tx,ty);
+  if(!path)return false;
+  niek.path=path;niek.pathIndex=0;niek.targetX=tx;niek.targetY=ty;
+  return true;
+}
+function niekMove(dt,speed) {
+  if(!niek || !niek.path || niek.pathIndex>=niek.path.length) return true;
+  let remaining=Math.max(0,dt), guard=0;
+  while(remaining>0 && niek.pathIndex<niek.path.length && guard++<8) {
+    const [tx,ty]=niek.path[niek.pathIndex],dx=tx-niek.x,dy=ty-niek.y,d=Math.hypot(dx,dy);
+    if(d<.09) { niek.x=tx; niek.y=ty; niek.pathIndex++; continue; }
+    const step=Math.min(d,speed*remaining),nx=niek.x+dx/d*step,ny=niek.y+dy/d*step;
+    if(!free(nx,ny)) { niek.path=[]; niek.pathIndex=0; return false; }
+    niek.x=nx;niek.y=ny;niek.a=Math.atan2(dy,dx);niek.gait+=step*7;remaining-=step/speed;
+  }
+  if(niek.pathIndex>=niek.path.length) { niek.path=[];niek.pathIndex=0;return true; }
+  return false;
+}
+function niekViewRelationAt(x,y) {
+  if(P.inLocker) return 0;
+  const dx=x-P.x,dy=y-P.y,d=Math.hypot(dx,dy);
+  if(d>.0 && d>14.5) return 0;
+  if(d<.12 || !los(P.x,P.y,x,y)) return 0;
+  const a=Math.atan2(dy,dx)-(P.a+Math.PI*P.lookBack);
+  const angle=Math.abs(Math.atan2(Math.sin(a),Math.cos(a)));
+  // A narrow centre gaze is the real "noticed" check. The wider peripheral
+  // band makes him hesitate, so he is sometimes glimpsed without being caught.
+  const halfFov=Math.atan(Math.max(.35,P.fov||1.1));
+  const direct=Math.min(.62,halfFov*.84);
+  const peripheral=Math.min(1.02,halfFov*1.20);
+  if(angle<=direct) return 2;
+  if(angle<=peripheral) return 1;
+  return 0;
+}
+function niekPlayerCanSeePoint(x,y) { return niekViewRelationAt(x,y)===2; }
+function niekPlayerCanSee() {
+  return !!niek && niekViewRelationAt(niek.x,niek.y)===2 && Math.hypot(niek.x-P.x,niek.y-P.y)<12.5;
+}
+function niekCanSeePlayer() {
+  if(!niek || P.inLocker || niek.capture) return false;
+  const dx=P.x-niek.x,dy=P.y-niek.y,d=Math.hypot(dx,dy);
+  if(d>(power?12.5:16.5)||d<.1||!los(niek.x,niek.y,P.x,P.y)) return false;
+  const a=Math.atan2(dy,dx)-niek.a;
+  const cone=power?1.18:1.48;
+  return Math.abs(Math.atan2(Math.sin(a),Math.cos(a)))<cone;
+}
+function niekTorchHits() {
+  if(!niek || P.inLocker || !torchOn || torchBattery<=0 || torchPower<.08) return false;
+  const d=Math.hypot(niek.x-P.x,niek.y-P.y);
+  if(d>(power?7.4:9.4)||!los(P.x,P.y,niek.x,niek.y)) return false;
+  const a=Math.atan2(niek.y-P.y,niek.x-P.x)-(P.a+Math.PI*P.lookBack);
+  return Math.abs(Math.atan2(Math.sin(a),Math.cos(a)))<.60;
+}
+
+function niekHearNoise(x,y,r) {
+  if(!niek || state!=='play' || niek.capture || niek.state==='ambush') return;
+  const d=Math.hypot(niek.x-x,niek.y-y);
+  const reach=Math.max(4.8,r+4.0)*(power?1:.82);
+  if(d>reach) return;
+  const guess=jitter(x,y,Math.min(2.7,Math.max(.85,r*.36)));
+  const n=niek,now=n.activityT;
+  const prior=n.soundMemory.filter(m=>now-m.at<4.2);
+  let estimateX=guess[0],estimateY=guess[1];
+  if(prior.length){
+    let sx=0,sy=0,sw=0;
+    for(const m of prior){const w=Math.max(.08,m.strength)*Math.exp(-(now-m.at)/2.6);sx+=m.x*w;sy+=m.y*w;sw+=w;}
+    const blend=clamp(.56/(1+prior.length*.12),.34,.56);
+    estimateX=guess[0]*blend+(sx/Math.max(.001,sw))*(1-blend);
+    estimateY=guess[1]*blend+(sy/Math.max(.001,sw))*(1-blend);
+  }
+  const oldX=n.lastKnownX,oldY=n.lastKnownY;
+  n.lastKnownX=estimateX;n.lastKnownY=estimateY;n.lastHeardAt=now;
+  if(oldX!=null&&oldY!=null){
+    const dx=estimateX-oldX,dy=estimateY-oldY,len=Math.hypot(dx,dy);
+    if(len>.16){const nx=dx/len,ny=dy/len;n.lastDirectionX=n.lastDirectionX*.38+nx*.62;n.lastDirectionY=n.lastDirectionY*.38+ny*.62;const nl=Math.hypot(n.lastDirectionX,n.lastDirectionY)||1;n.lastDirectionX/=nl;n.lastDirectionY/=nl;}
+  }
+  n.soundMemory=prior;
+  n.soundMemory.push({x:guess[0],y:guess[1],at:now,strength:clamp(r/14,.15,1)});
+  if(n.soundMemory.length>6)n.soundMemory.shift();
+  n.confidence=clamp(n.confidence+.20+Math.min(.18,r*.012),0,1);
+  if(n.activity==='retreat') {
+    n.retreatLastPressureAt=now;
+    n.retreatUntil=Math.max(n.retreatUntil||0,now+7.5);
+    n.retreatNeedsRepath=true;
+  }
+  if(n.state==='roaming' || (n.state==='watching'&&['pauseRoam','wander','visitVending'].includes(n.activity))) {
+    n.state='watching';n.activity='investigateNoise';n.stateT=0;n.waitT=rand(.7,1.25);
+    const nearby=FLOORS.filter(([fx,fy])=>{
+      const q=Math.hypot(fx-estimateX,fy-estimateY);
+      return q>1.15&&q<3.4&&niekNearbyWall(fx,fy)&&!opaquePropBlocked(fx,fy);
+    }).sort((a,b)=>Math.hypot(a[0]-n.x,a[1]-n.y)-Math.hypot(b[0]-n.x,b[1]-n.y));
+    for(const target of nearby.slice(0,18)) if(niekSetPath(target[0],target[1])) break;
+  }
+}
+
+function niekNearbyWall(x,y) {
+  return D4.some(([dx,dy])=>map[(y|0)+dy]?.[(x|0)+dx]!=='.');
+}
+function niekPathExposure(path) {
+  if(!Array.isArray(path)||path.length<2)return 0;
+  let cost=0;
+  for(let i=1;i<path.length;i++) {
+    const [x,y]=path[i],relation=niekViewRelationAt(x,y);
+    if(relation===2)cost+=8;
+    else if(relation===1)cost+=2.15;
+    else if(los(P.x,P.y,x,y))cost+=.42;
+  }
+  return cost;
+}
+function niekPathStaysHidden(path) {
+  if(!Array.isArray(path)||path.length<2)return false;
+  // A route is concealed only when solid geometry blocks sight. Being outside
+  // the player's current camera cone is not enough; they could simply turn.
+  for(let i=1;i<path.length;i++){
+    const [ax,ay]=path[i-1],[bx,by]=path[i],d=Math.hypot(bx-ax,by-ay),steps=Math.max(1,Math.ceil(d/.20));
+    for(let k=1;k<=steps;k++){
+      const f=k/steps,x=ax+(bx-ax)*f,y=ay+(by-ay)*f;
+      if(niekViewRelationAt(x,y)!==0)return false;
+    }
+  }
+  return true;
+}
+function niekPickStalkPosition() {
+  if(!niek)return false;
+  const intelAge=niek.activityT-Math.max(niek.lastSeenAt,niek.lastHeardAt);
+  const prediction=niek.lastSeenAt>-900?Math.min(1.05,Math.max(0,intelAge)*.34):0;
+  const tx=(niek.lastKnownX??P.x)+(niek.lastDirectionX||0)*prediction,ty=(niek.lastKnownY??P.y)+(niek.lastDirectionY||0)*prediction;
+  let fx=niek.lastDirectionX,fy=niek.lastDirectionY;
+  if(Math.hypot(fx,fy)<.2){fx=Math.cos(niek.lastSeenDirection??P.a);fy=Math.sin(niek.lastSeenDirection??P.a);}
+  const fl=Math.hypot(fx,fy)||1;fx/=fl;fy/=fl;
+  const coarse=[];
+  for(const [x,y] of FLOORS) {
+    const dx=x-tx,dy=y-ty,d=Math.hypot(dx,dy);
+    if(d<.85||d>4.8||!niekNearbyWall(x,y)||opaquePropBlocked(x,y)||niekViewRelationAt(x,y)!==0)continue;
+    const behind=-(dx*fx+dy*fy)/Math.max(.1,d);
+    const zone=Math.floor(x/4)+':'+Math.floor(y/4);
+    const learned=(niekRunStats?.routes?.[zone]||0)+(niekProfile.routes[zone]||0);
+    const wall=niekNearbyWall(x,y);
+    const broadScore=Math.abs(d-1.35)*1.0+(behind<-.1?(-behind)*2.4:0)-Math.max(0,behind)*1.75-(wall?.55:0)-Math.min(1.0,learned*.08)+Math.random()*.45;
+    coarse.push({x,y,d,behind,zone,broadScore});
+  }
+  coarse.sort((a,b)=>a.broadScore-b.broadScore);
+  let best=null,bestScore=Infinity;
+  for(const c of coarse.slice(0,34)) {
+    const path=niekGridPath(niek.x,niek.y,c.x,c.y,true);
+    if(!path||path.length<2||!niekPathStaysHidden(path))continue;
+    const distance=path.reduce((sum,pt,i)=>i?sum+Math.hypot(pt[0]-path[i-1][0],pt[1]-path[i-1][1]):0,0);
+    const exposure=niekPathExposure(path);
+    const repeated=(niek.approachHistory||[]).includes(c.zone)?2.0:0;
+    const score=distance+exposure+Math.abs(c.d-1.35)*.7+(c.behind<-.1?(-c.behind)*2.8:0)-Math.max(0,c.behind)*1.9+repeated+c.broadScore*.28;
+    if(score<bestScore){bestScore=score;best={...c,path};}
+  }
+  if(!best)return false;
+  niek.path=best.path;niek.pathIndex=1;niek.targetX=best.x;niek.targetY=best.y;
+  niek.lastStalkTarget={x:best.x,y:best.y};niek.coverX=best.x;niek.coverY=best.y;niek.lastCoverZone=best.zone;
+  niek.approachHistory=niek.approachHistory||[];niek.approachHistory.push(best.zone);if(niek.approachHistory.length>4)niek.approachHistory.shift();
+  return true;
+}
+function niekPickCover(tx,ty,retreat=false) {
+  if(!niek)return false;
+  const px=tx??niek.lastKnownX??P.x,py=ty??niek.lastKnownY??P.y,candidates=[];
+  const currentDistance=Math.hypot(niek.x-px,niek.y-py);
+  // When fleeing, the next destination must be farther from the last credible
+  // player position and genuinely occluded by map geometry, not merely outside
+  // the current camera cone. This prevents the old "one corner away" retreat.
+  const minDistance=retreat?Math.max(8.0,currentDistance+1.35):1.8;
+  const maxDistance=retreat?19.5:7.2;
+  for(const [x,y] of FLOORS) {
+    const d=Math.hypot(x-px,y-py);
+    if(d<minDistance||d>maxDistance||!niekNearbyWall(x,y)||opaquePropBlocked(x,y))continue;
+    const relation=niekViewRelationAt(x,y);
+    if(retreat) {
+      if(relation!==0||los(px,py,x,y))continue;
+    } else if(relation===2)continue;
+    const broadScore=retreat
+      ? -d*1.15 + (relation===1?3:0) + Math.random()*.45
+      : d*.04 + (relation===1?1.5:0) + Math.random()*.7;
+    candidates.push({x,y,d,broadScore});
+  }
+  candidates.sort((a,b)=>a.broadScore-b.broadScore);
+  let best=null,bestScore=Infinity;
+  // Only run expensive pathfinding on the best geometric candidates.
+  for(const c of candidates.slice(0,90)) {
+    const path=niekGridPath(niek.x,niek.y,c.x,c.y);
+    if(!path||path.length<2)continue;
+    const routeDistance=path.reduce((sum,pt,i)=>i?sum+Math.hypot(pt[0]-path[i-1][0],pt[1]-path[i-1][1]):0,0);
+    const exposure=niekPathExposure(path);
+    const repeated=retreat&&Math.hypot(c.x-(niek.lastRetreatX??-999),c.y-(niek.lastRetreatY??-999))<3.2?5.0:0;
+    const score=retreat
+      ? routeDistance*.25 + exposure*.72 - c.d*1.35 + repeated + Math.random()*.35
+      : routeDistance*.75 + exposure + c.d*.04 + Math.random()*.7;
+    if(score<bestScore){bestScore=score;best={...c,path};}
+  }
+  // A cramped map may not have a line-of-sight-blocked destination at the
+  // preferred distance. Relax distance slightly, but never choose an exposed
+  // destination or one that moves Niek closer to the last known player point.
+  if(!best&&retreat) {
+    for(const [x,y] of FLOORS) {
+      const d=Math.hypot(x-px,y-py);
+      if(d<Math.max(5.8,currentDistance+.55)||d>23||niekViewRelationAt(x,y)!==0||los(px,py,x,y)||!niekNearbyWall(x,y)||opaquePropBlocked(x,y))continue;
+      const path=niekGridPath(niek.x,niek.y,x,y);if(!path||path.length<2)continue;
+      const routeDistance=path.reduce((sum,pt,i)=>i?sum+Math.hypot(pt[0]-path[i-1][0],pt[1]-path[i-1][1]):0,0);
+      const score=routeDistance*.24-d*1.15+niekPathExposure(path)*.8+Math.random()*.3;
+      if(score<bestScore){bestScore=score;best={x,y,d,path};}
+    }
+  }
+  if(!best)return false;
+  niek.path=best.path;niek.pathIndex=1;niek.targetX=best.x;niek.targetY=best.y;
+  if(retreat){
+    niek.lastRetreatX=best.x;niek.lastRetreatY=best.y;
+    niek.retreatNeedsRepath=false;niek.retreatPlanAt=niek.activityT;niek.retreatLegs=(niek.retreatLegs||0)+1;
+  }
+  return true;
+}
+function niekPickPeekPosition() {
+  if(!niek||niek.lastKnownX==null||niek.lastKnownY==null)return false;
+  const candidates=[];
+  for(const [x,y] of FLOORS) {
+    const fromNiek=Math.hypot(x-niek.x,y-niek.y),toKnown=Math.hypot(x-niek.lastKnownX,y-niek.lastKnownY);
+    if(fromNiek<.55||fromNiek>2.5||toKnown<1.1||toKnown>7.0||!niekNearbyWall(x,y)||opaquePropBlocked(x,y)||
+       !los(x,y,niek.lastKnownX,niek.lastKnownY)||niekViewRelationAt(x,y)!==0)continue;
+    const path=niekGridPath(niek.x,niek.y,x,y,true);if(!path||!niekPathStaysHidden(path))continue;
+    const score=path.length*.65+toKnown*.12+niekPathExposure(path)+Math.random()*.25;
+    candidates.push({x,y,score,path});
+  }
+  candidates.sort((a,b)=>a.score-b.score);
+  const best=candidates[0];if(!best)return false;
+  niek.path=best.path;niek.pathIndex=1;niek.targetX=best.x;niek.targetY=best.y;
+  niek.peekArrived=false;niek.peekT=0;return true;
+}
+
+function niekPlayerPressuring() {
+  if(!niek||P.inLocker||niek.capture)return false;
+  const n=niek,d=Math.hypot(P.x-n.x,P.y-n.y);
+  const view=niekViewRelationAt(n.x,n.y);
+  if(view>0)return true;
+  // At close range, footsteps and proximity are enough to make Niek keep
+  // moving. At longer range he only reacts to a player visibly closing in.
+  if(d<4.15)return true;
+  const speed=Math.hypot(P.vx||0,P.vy||0);
+  if(d<11.5&&speed>.22&&los(P.x,P.y,n.x,n.y)) {
+    const toward=((P.vx||0)*(n.x-P.x)+(P.vy||0)*(n.y-P.y))/Math.max(.1,d*speed);
+    if(toward>.18)return true;
+  }
+  const recentIntel=n.activityT-Math.max(n.lastSeenAt,n.lastHeardAt)<3.4;
+  return d<9.5&&recentIntel;
+}
+function niekRetreat(reason='seen') {
+  if(!niek||niek.state==='ambush'||niek.capture)return;
+  const n=niek;
+  // Repeated sightings refresh pressure; they must NOT restart the route or
+  // reset Niek's movement every frame.
+  if(n.activity==='retreat') {
+    n.retreatLastPressureAt=n.activityT;
+    n.retreatUntil=Math.max(n.retreatUntil||0,n.activityT+7.5);
+    if(niekViewRelationAt(n.x,n.y)!==0||los(P.x,P.y,n.x,n.y)||reason==='torch')n.retreatHiddenT=0;
+    n.stareTriggered=false;
+    if(reason==='torch')n.stareT=0;
+    if(!n.path.length)n.retreatNeedsRepath=true;
+    return;
+  }
+  n.state='watching';n.activity='retreat';n.stateT=0;n.waitT=0;
+  n.retreatLastPressureAt=n.activityT;n.retreatUntil=n.activityT+12.5;
+  n.retreatHesitate=reason==='seen'?rand(.075,.15):.035;n.retreatSpeed=power?rand(5.6,6.3):rand(6.0,6.8);n.retreatHiddenT=0;n.retreatNeedsRepath=false;n.retreatLegs=0;n.retreatPlanAt=-999;
+  n.stareT=0;n.stareWarned=false;n.stareTriggered=false;n.peripheralT=0;
+  n.evadeCount=0;n.evadeCooldownT=n.activityT+.65;
+  n.confidence=clamp(n.confidence-(reason==='torch'?.32:.18),.08,1);
+  n.spottedT=0;n.failedApproaches=(n.failedApproaches||0)+1;n.routeFailures=Math.min(8,(n.routeFailures||0)+1);
+  // Seeing or lighting him gives him a legitimate last-known position to flee
+  // away from. He keeps moving until he has reached a position behind solid
+  // geometry and opened meaningful distance.
+  if(reason==='seen'||reason==='torch') {n.lastKnownX=P.x;n.lastKnownY=P.y;n.lastSeenAt=n.activityT;}
+  if(!niekPickCover(n.lastKnownX??P.x,n.lastKnownY??P.y,true)) {
+    n.path=[];n.pathIndex=0;n.retreatNeedsRepath=true;
+  }
+  if(reason==='torch') {sh(.16,.028,'bandpass',rand(220,310),rand(80,130),.8,0,.005);}
+  else {sh(.10,.02,'bandpass',rand(180,250),rand(70,110),.65,0,.004);}
+}
+function niekEnterPursuit() {
+  if(!niek||niek.capture)return;
+  if(selectedMode==='sandbox'&&niek.sandboxModeOverride&&niek.sandboxModeOverride!=='pursuit')return;
+  const n=niek;
+  n.state='pursuit';n.activity='chooseCover';n.stateT=0;n.waitT=0;
+  n.confidence=Math.max(.48,n.confidence);n.huntCycles++;n.opportunityT=0;n.evadeCount=0;
+  n.spottedThisPursuit=false;n.stareT=0;n.peripheralT=0;
+  n.routeFailures=Math.max(0,(n.routeFailures||0)-1);
+}
+function niekReadyForAmbush() {
+  if(!niek||P.inLocker||niek.capture||niek.state!=='pursuit')return false;
+  const n=niek,d=Math.hypot(n.x-P.x,n.y-P.y);
+  const recent=n.activityT-Math.max(n.lastSeenAt,n.lastHeardAt)<28;
+  const moving=Math.hypot(P.vx,P.vy)>.38;
+  const forwardX=moving?P.vx/Math.hypot(P.vx,P.vy):Math.cos(P.a+Math.PI*P.lookBack);
+  const forwardY=moving?P.vy/Math.hypot(P.vx,P.vy):Math.sin(P.a+Math.PI*P.lookBack);
+  const toNiekX=n.x-P.x,toNiekY=n.y-P.y,behind=-(toNiekX*forwardX+toNiekY*forwardY)/Math.max(.1,d);
+  const hidden=niekViewRelationAt(n.x,n.y)===0;
+  const clearApproach=los(n.x,n.y,P.x,P.y);
+  const threshold=n.profileStyle==='threat'?.57:n.profileStyle==='nonThreat'?.42:.47;
+  const attackReady=n.activityT>=(n.nextAmbushAt||0);
+  // The player can no longer safely tail Niek forever: a close, unseen approach
+  // from the blind side is enough. He still cannot attack through a wall or while lit.
+  const closeEnough=(d<1.9)||(d<2.85&&behind>-.02)||(d<3.45&&behind>.42);
+  return attackReady&&closeEnough&&hidden&&clearApproach&&recent&&!niekTorchHits()&&n.confidence>=threshold&&
+    n.activityT>4.0&&!['retreat','investigate'].includes(n.activity)&&!n.stareTriggered;
+}
+function niekBeginAmbush(reason='stalk') {
+  if(!niek||niek.capture)return;
+  if(selectedMode==='sandbox'&&niek.sandboxModeOverride&&niek.sandboxModeOverride!=='ambush')return;
+  const n=niek;
+  n.nextAmbushAt=n.activityT+rand(25,40);
+  n.state='ambush';n.activity='commit';n.stateT=0;n.waitT=rand(.34,.52);n.ambushLostT=0;n.chargeT=0;
+  if(reason!=='stare'&&niekCanSeePlayer()) {n.lastKnownX=P.x;n.lastKnownY=P.y;n.lastSeenAt=n.activityT;}
+  n.confidence=1;n.stareTriggered=true;
+  beep(58,.16,'sine',.065,34);sh(.14,.045,'lowpass',105,42,.9,0,.005);
+}
+
+function niekBeginCapture() {
+  if(!niek || niek.capture || P.inLocker) return;
+  // A successful stalk ends in a sudden, close-range takedown rather than a
+  // prolonged chase. Keep the animation abstract; the death screen supplies
+  // Niek's dedicated jumpscare sound and aftermath.
+  niek.capture={time:0,impactPlayed:false,sandbox:selectedMode==='sandbox',startX:P.x,startY:P.y};
+  niek.activity='capture';niek.state='ambush';niek.path=[];P.vx=P.vy=0;P.jumpZ=P.jumpV=0;panelOpen=false;zoomHeld=false;
+  if(niekRunStats) niekRunStats.approaches++;
+  beep(72,.12,'triangle',.09,38);sh(.12,.06,'bandpass',260,90,.8,0,.004);
+}
+
+function updateNiekCapture(dt) {
+  if(!niek?.capture)return;
+  const c=niek.capture;c.time+=dt;
+  // One sharp, non-graphic impact beat, followed by Niek's existing dedicated
+  // jumpscare/death transition. No dragging sequence that gives the player a
+  // confusing extra phase after the ambush has already succeeded.
+  if(!c.impactPlayed&&c.time>.24){
+    c.impactPlayed=true;hitShakeT=Math.max(hitShakeT,.58);hitShakePower=Math.max(hitShakePower,3.1);
+    hurtFlash=Math.max(hurtFlash,.85);fxT=Math.max(fxT,.62);
+    thud(.42,0);beep(48,.18,'sawtooth',.12,24);sh(.20,.09,'lowpass',180,48,1,0,.006);
+  }
+  if(c.sandbox&&c.time>.72){
+    P.x=c.startX;P.y=c.startY;P.vx=P.vy=0;niek.capture=null;niek.sandboxModeOverride=null;
+    niek.state='watching';niek.activity='retreat';niek.confidence=.3;niekPickCover(P.x,P.y,true);
+    say('NIEK CAPTURE TEST',1.2);return;
+  }
+  if(c.time>.78){
+    commitNiekRunProfile();finishPlayerDeath('Niek caught you before you could react.','niek');return;
+  }
+}
+
+function niekFindInteresting() {
+  if(!niek || P.inLocker || niek.state==='ambush' || niek.capture) return null;
+  const found=[];
+  for(const q of quarterPickups) if(q.active) {
+    const d=Math.hypot(q.x-niek.x,q.y-niek.y);
+    const a=Math.atan2(q.y-niek.y,q.x-niek.x)-niek.a;
+    if(d<5.2&&Math.abs(Math.atan2(Math.sin(a),Math.cos(a)))<1.05&&los(niek.x,niek.y,q.x,q.y)) found.push({type:'quarter',ref:q,x:q.x,y:q.y,d,priority:0});
+  }
+  for(const item of droppedItems) if(item.active) {
+    const d=Math.hypot(item.x-niek.x,item.y-niek.y),a=Math.atan2(item.y-niek.y,item.x-niek.x)-niek.a;
+    if(d<4.8&&Math.abs(Math.atan2(Math.sin(a),Math.cos(a)))<1.05&&los(niek.x,niek.y,item.x,item.y)) found.push({type:item.type,ref:item,x:item.x,y:item.y,d,priority:item.type==='quarter'?0:1});
+  }
+  found.sort((a,b)=>a.priority-b.priority||a.d-b.d);
+  return found[0]||null;
+}
+function niekResumeAfterDistraction() {
+  if(!niek) return;
+  const recentIntelAt=Math.max(niek.lastSeenAt,niek.lastHeardAt);
+  niek.path=[];niek.pathIndex=0;
+  if(niek.confidence>.4 && niek.activityT-recentIntelAt<20) {
+    niek.state='watching';niek.activity='observe';niek.stateT=0;niek.waitT=rand(.8,1.6);
+  } else {
+    niek.state='roaming';niek.activity='inspectFind';niek.stateT=0;niek.waitT=rand(1.2,2.4);
+  }
+}
+function niekCollectTarget() {
+  if(!niek || !niek.targetObject) return;
+  const item=niek.targetObject;
+  if(item.ref && item.ref.active!==false) item.ref.active=false;
+  niek.hoard.push(item.type||'quarter');
+  niek.targetObject=null;
+  niekResumeAfterDistraction();
+  sh(.10,.04,'highpass',800,500,.45,0,.004);
+}
+function niekStartActivity(activity,x,y) {
+  if(!niek) return false;
+  niek.activity=activity;niek.stateT=0;niek.waitT=0;
+  return niekSetPath(x,y);
+}
+function niekChooseRoam() {
+  if(!niek) return;
+  if(niek.state!=='ambush'&&!niek.capture) niek.state='roaming';
+  if(Math.random()<.10) {
+    const vm=vendingMachines.filter(v=>v.stock&&v.stock.length&&v.state!=='glitch'&&v.state!=='spin'&&v.state!=='land'&&v.state!=='eject');
+    if(vm.length) {
+      const pickVM=pick(vm),tx=pickVM.x+pickVM.fx*.78,ty=pickVM.y+pickVM.fy*.78;
+      niek.targetMachine=pickVM;
+      if(niekStartActivity('visitVending',tx,ty)) return;
+    }
+  }
+  const roam=FLOORS.filter(([x,y])=>
+    Math.hypot(x-niek.x,y-niek.y)>2.6 && Math.hypot(x-niek.x,y-niek.y)<10.5 &&
+    Math.hypot(x-P.x,y-P.y)>5.4 && niekNearbyWall(x,y) && !opaquePropBlocked(x,y) &&
+    !niekPlayerCanSeePoint(x,y)
+  );
+  const pool=roam.length?roam:FLOORS.filter(([x,y])=>Math.hypot(x-P.x,y-P.y)>5.4&&!opaquePropBlocked(x,y));
+  const choices=pool.slice().sort(()=>Math.random()-.5);
+  for(const c of choices.slice(0,32)) if(niekStartActivity('wander',c[0],c[1])) return;
+  niek.activity='pauseRoam';niek.waitT=rand(1.5,3.2);
+}
+function updateNiek(dt) {
+  if(!niek||state!=='play')return;
+  const n=niek;
+  n.stateT+=dt;n.activityT+=dt;n.thinkT-=dt;n.stepT-=dt;n.ambientT-=dt;
+  n.d=Math.hypot(n.x-P.x,n.y-P.y);
+  if(n.capture){updateNiekCapture(dt);return;}
+
+  // Small in-run observations. Route memory only grows when the player
+  // physically travels through a zone; it is not a live location feed.
+  if(niekRunStats){
+    const zone=Math.floor(P.x/4)+':'+Math.floor(P.y/4);
+    n.sampleT-=dt;
+    if(n.sampleT<=0&&Math.hypot(P.x-n.lastPlayerX,P.y-n.lastPlayerY)>1.0){
+      niekRunStats.routes[zone]=(niekRunStats.routes[zone]||0)+1;
+      n.sampleT=3.1;n.lastPlayerX=P.x;n.lastPlayerY=P.y;
+    }
+    if(P.lookBack>.85&&!n.wasLookingBack)niekRunStats.rearChecks++;
+    n.wasLookingBack=P.lookBack>.85;
+    if(P.inLocker&&!n.wasLocker)niekRunStats.hiding++;
+    n.wasLocker=P.inLocker;
+  }
+
+  // A recent sighting of the player updates exact knowledge. Otherwise, Niek
+  // keeps only noisy, decaying estimates from sounds and earlier sightings.
+  if(niekCanSeePlayer()){
+    n.lastKnownX=P.x;n.lastKnownY=P.y;n.lastSeenAt=n.activityT;
+    const move=Math.hypot(P.vx,P.vy);
+    if(move>.45){n.lastDirectionX=P.vx/move;n.lastDirectionY=P.vy/move;n.lastSeenDirection=Math.atan2(P.vy,P.vx);}
+    n.confidence=clamp(n.confidence+dt*(power?.14:.19),0,1);
+    n.a=niekAngleMix(n.a,Math.atan2(P.y-n.y,P.x-n.x),Math.min(1,dt*3.8));
+    if(n.state==='roaming'&&(n.activity==='pauseRoam'||n.activity==='wander'||n.activity==='visitVending')){
+      n.state='watching';n.activity='observe';n.stateT=0;n.waitT=rand(.7,1.35);
+    }
+    if(niekRunStats&&n.d<4.5&&n.state!=='ambush'&&n.activityT-n.lastApproachStatT>3){niekRunStats.approaches++;n.lastApproachStatT=n.activityT;}
+  } else {
+    const intelAge=n.activityT-Math.max(n.lastSeenAt,n.lastHeardAt);
+    if(intelAge>5)n.confidence=Math.max(.04,n.confidence-dt*.012);
+  }
+
+  // Being noticed is a mistake. Niek hesitates for only a fraction of a
+  // second, then bolts for cover. He never turns a prolonged stare into an
+  // attack; he must disappear and remain completely concealed before hunting again.
+  const view=niekViewRelationAt(n.x,n.y);
+  if(n.state!=='ambush'){
+    if(niekTorchHits()){
+      if(n.activity!=='retreat'){
+        if(niekRunStats)niekRunStats.deterred++;
+        niekRetreat('torch');
+      } else {
+        n.retreatLastPressureAt=n.activityT;
+        n.retreatUntil=Math.max(n.retreatUntil||0,n.activityT+7.5);
+        n.retreatHiddenT=0;n.retreatNeedsRepath=!n.path.length;
+      }
+      n.stareT=0;
+    } else if(view===2){
+      if(n.activity!=='retreat'){
+        if(niekRunStats)niekRunStats.spotted++;
+        n.spottedThisPursuit=true;
+        niekRetreat('seen');
+        beep(118,.075,'sine',.035,74);
+      }
+      n.retreatLastPressureAt=n.activityT;
+      n.retreatUntil=Math.max(n.retreatUntil||0,n.activityT+7.5);
+      n.retreatHiddenT=0;n.stareT=0;n.lastDirectLookAt=n.activityT;
+    } else if(view===1){
+      n.stareT=0;n.peripheralT+=dt;
+      if(n.activity!=='retreat'&&n.peripheralT>.12){
+        if(niekRunStats)niekRunStats.spotted++;
+        niekRetreat('seen');
+      } else if(n.activity==='retreat'){
+        n.retreatLastPressureAt=n.activityT;
+        n.retreatUntil=Math.max(n.retreatUntil||0,n.activityT+6.5);
+        n.retreatHiddenT=0;
+      }
+    } else {
+      n.stareT=0;n.peripheralT=Math.max(0,n.peripheralT-dt*1.8);
+    }
+    // Proximity alone through a wall does not reveal him.
+    if(n.activity!=='retreat'&&niekPlayerPressuring()&&n.d<7.0&&n.state!=='ambush')niekRetreat('seen');
+  }
+
+  if(n.state==='ambush'&&n.activity!=='commit'&&n.activity!=='charge')return;
+
+  // Lockers: he investigates only if his recent information put the player
+  // close to the locker being entered. He does not magically know which one.
+  if(P.inLocker&&!n.wasLockerAI&&lockerUse?.locker){
+    const locker=lockerUse.locker;
+    if(n.lastKnownX!=null&&n.activityT-n.lastSeenAt<2.0&&Math.hypot(n.lastKnownX-locker.x,n.lastKnownY-locker.y)<2.2){
+      n.lockerKnown=locker;n.state='watching';n.activity='investigateLocker';n.stateT=0;n.waitT=rand(2.2,3.2);
+      niekSetPath(locker.x+locker.fx*.62,locker.y+locker.fy*.62);
+    }
+  }
+  n.wasLockerAI=P.inLocker;
+
+  // Lars is another animal, not a scripted rescue. Nearby contact may interrupt
+  // Niek's stalking or briefly divert him, but it is intentionally unreliable.
+  n.larsCheckT-=dt;
+  if(n.larsCheckT<=0){
+    n.larsCheckT=rand(1.2,2.0);
+    const dl=Math.hypot(L.x-n.x,L.y-n.y);
+    if(L.st!=='sleep'&&!L.knocked&&dl<4.2&&los(n.x,n.y,L.x,L.y)&&n.state!=='ambush'){
+      if(n.state==='pursuit'||n.confidence>.46||n.activity==='wander'||n.activity==='visitVending'){
+        n.state='watching';n.activity='avoidLars';n.stateT=0;n.confidence=Math.max(.12,n.confidence-.22);
+        const options=FLOORS.filter(([x,y])=>Math.hypot(x-L.x,y-L.y)>dl+1.0&&Math.hypot(x-n.x,y-n.y)<6.5&&niekNearbyWall(x,y)&&!los(L.x,L.y,x,y)&&!opaquePropBlocked(x,y));
+        let done=false;
+        for(const q of options.sort((a,b)=>Math.hypot(a[0]-n.x,a[1]-n.y)-Math.hypot(b[0]-n.x,b[1]-n.y)).slice(0,20))if(niekSetPath(q[0],q[1])){done=true;break;}
+        if(!done){n.path=[];n.pathIndex=0;n.waitT=rand(1.2,2.2);}
+      }
+    }
+  }
+
+  // Shiny items override every ordinary activity, including stalking.
+  const interesting=niekFindInteresting();
+  if(interesting&&n.state==='roaming'&&n.activity!=='retreat'&&n.activity!=='retreatPause'&&
+     (n.activity!=='investigate'||interesting.priority<(n.targetObject?.priority??2))){
+    n.state='roaming';n.activity='investigate';n.stateT=0;n.targetObject=interesting;
+    n.confidence=Math.max(.08,n.confidence-.24);niekSetPath(interesting.x,interesting.y);
+  }
+
+  if(n.activity==='wander'){
+    if(niekMove(dt,power?1.12:1.55)){n.activity='pauseRoam';n.waitT=rand(1.0,2.3);}
+  } else if(n.activity==='pauseRoam'||n.activity==='inspectFind'){
+    if((n.waitT-=dt)<=0)niekChooseRoam();
+  } else if(n.activity==='visitVending'){
+    if(niekMove(dt,1.2)){
+      const vm=n.targetMachine;
+      if(vm&&vm.stock&&vm.stock.length){n.hoard.push(vm.stock.pop());n.targetMachine=null;niekResumeAfterDistraction();sh(.10,.035,'highpass',620,360,.5,0,.004);}
+      else{n.targetMachine=null;niekResumeAfterDistraction();}
+    }
+  } else if(n.activity==='investigate'){
+    if(niekMove(dt,power?1.3:1.6))niekCollectTarget();
+  } else if(n.activity==='investigateLocker'){
+    if(niekMove(dt,1.2)&&((n.waitT-=dt)<=0)){n.lockerKnown=null;n.activity='observe';n.state='watching';n.waitT=rand(1.5,2.5);}
+  } else if(n.activity==='investigateNoise'){
+    if(niekMove(dt,power?1.3:1.65)){
+      if((n.waitT-=dt)<=0){n.activity='observe';n.state='watching';n.waitT=rand(.65,1.2);}
+    }
+  } else if(n.activity==='avoidLars'){
+    if(niekMove(dt,1.85)){n.activity='pauseRoam';n.waitT=rand(1.5,2.8);n.state='roaming';}
+  } else if(n.activity==='observe'){
+    if(n.lastKnownX!=null)n.a=niekAngleMix(n.a,Math.atan2(n.lastKnownY-n.y,n.lastKnownX-n.x),Math.min(1,dt*2.2));
+    if((n.waitT-=dt)<=0){
+      const recent=n.activityT-Math.max(n.lastSeenAt,n.lastHeardAt)<23;
+      const threshold=n.profileStyle==='threat'?.45:n.profileStyle==='nonThreat'?.34:.39;
+      if(n.confidence>=threshold&&recent&&n.d>2.2){
+        if(!(selectedMode==='sandbox'&&n.sandboxModeOverride==='watching'))niekEnterPursuit();
+        else n.waitT=rand(1.2,2.0);
+      } else if(selectedMode==='sandbox'&&n.sandboxModeOverride==='watching') n.waitT=rand(1.2,2.0);
+      else if(n.activityT-Math.max(n.lastSeenAt,n.lastHeardAt)>26){n.state='roaming';n.activity='pauseRoam';n.waitT=rand(1.2,2.5);}
+      else n.waitT=rand(.8,1.4);
+    }
+  } else if(n.activity==='standoff'){
+    // Convert legacy standoff into movement immediately; Niek should never
+    // remain frozen in front of the player.
+    niekRetreat('seen');
+  } else if(n.activity==='retreat'){
+    const physicallyHidden=!P.inLocker&&!los(P.x,P.y,n.x,n.y)&&niekViewRelationAt(n.x,n.y)===0&&!niekTorchHits();
+    if(!physicallyHidden)n.retreatHiddenT=0;
+    if((n.retreatHesitate||0)>0){
+      n.retreatHesitate=Math.max(0,n.retreatHesitate-dt);
+    } else if(n.path.length){
+      // Once the tiny startled pause is over, he commits to getting away.
+      niekMove(dt,n.retreatSpeed||(power?5.8:6.25));
+    }
+    if(!n.path.length){
+      if(!physicallyHidden){
+        n.retreatHiddenT=0;
+        const tx=n.lastKnownX??P.x,ty=n.lastKnownY??P.y;
+        if(n.activityT-(n.retreatPlanAt??-999)>.30){
+          if(!niekPickCover(tx,ty,true)){
+            // If the ideal far cover is unavailable, keep seeking any reachable
+            // point behind solid geometry rather than waiting in an open view.
+            const fallback=FLOORS.filter(([x,y])=>!los(P.x,P.y,x,y)&&niekViewRelationAt(x,y)===0&&niekNearbyWall(x,y)&&!opaquePropBlocked(x,y))
+              .sort((a,b)=>Math.hypot(b[0]-P.x,b[1]-P.y)-Math.hypot(a[0]-P.x,a[1]-P.y));
+            for(const q of fallback.slice(0,60))if(niekSetPath(q[0],q[1])){n.retreatPlanAt=n.activityT;break;}
+          }
+        }
+      } else {
+        n.retreatHiddenT=(n.retreatHiddenT||0)+dt;
+        if(n.retreatHiddenT>=10.0){
+          // Resume the hunt only after ten uninterrupted seconds behind cover.
+          n.state='pursuit';n.activity='chooseCover';n.stateT=0;n.waitT=0;
+          n.retreatNeedsRepath=false;n.spottedThisPursuit=false;
+          n.confidence=Math.max(.38,n.confidence-.04);
+          n.retreatHiddenT=0;n.retreatHesitate=0;
+        }
+      }
+    }
+  } else if(n.activity==='retreatPause'){
+    // Legacy safety: old saved state names immediately re-enter the new flee loop.
+    n.activity='retreat';n.retreatLastPressureAt=n.activityT;n.retreatNeedsRepath=true;
+  } else if(n.activity==='pausePeripheral'){
+    // Legacy peripheral-hesitation state: replace it with a real retreat.
+    niekRetreat('seen');
+  } else if(n.activity==='chooseCover'){
+    if(!niekPickStalkPosition()){
+      n.routeFailures++;
+      n.activity='observe';n.state='watching';n.waitT=rand(.8,1.4);
+    } else {n.activity='stalk';n.stateT=0;}
+  } else if(n.activity==='stalk'){
+    const rel=niekViewRelationAt(n.x,n.y);
+    if(rel>0){niekRetreat('seen');}
+    else {
+      n.stalkReplanT=(n.stalkReplanT||0)-dt;
+      const intelX=n.lastKnownX??P.x,intelY=n.lastKnownY??P.y;
+      const intelShift=n.stalkIntelX==null?99:Math.hypot(intelX-n.stalkIntelX,intelY-n.stalkIntelY);
+      // Reconsider the approach as the player's position estimate changes, while
+      // keeping a short commitment so Niek doesn't jitter between destinations.
+      if(n.stalkReplanT<=0){
+        n.stalkReplanT=.48;
+        if(intelShift>.72&&n.activityT-(n.lastStalkReplanAt||-999)>.62&&niekPickStalkPosition()){
+          n.lastStalkReplanAt=n.activityT;n.stalkIntelX=intelX;n.stalkIntelY=intelY;
+        }
+      }
+      if(niekReadyForAmbush()){niekBeginAmbush('stalk');}
+      else if(niekMove(dt,power?3.35:3.7)){
+        n.activity='pauseCover';n.waitT=rand(.22,.55);n.opportunityT=0;
+      }
+    }
+  } else if(n.activity==='pauseCover'){
+    n.opportunityT+=dt;
+    if(niekReadyForAmbush()){niekBeginAmbush('stalk');}
+    else if((n.waitT-=dt)<=0){
+      if(n.activityT-Math.max(n.lastSeenAt,n.lastHeardAt)>28||n.confidence<.15){n.state='watching';n.activity='observe';n.waitT=rand(1.2,2.1);}
+      else if((n.coverMoves||0)%2===0&&niekPickPeekPosition()){n.activity='peek';n.peekArrived=false;n.peekT=0;}
+      else {n.activity='chooseCover';n.stateT=0;}
+    }
+  } else if(n.activity==='peek'){
+    if(!n.peekArrived){
+      const rel=niekViewRelationAt(n.x,n.y);
+      if(rel>0){niekRetreat('seen');}
+      else if(niekMove(dt,1.85)){
+        n.peekArrived=true;n.peekT=rand(.55,.95);
+        if(n.lastKnownX!=null)n.a=niekAngleMix(n.a,Math.atan2(n.lastKnownY-n.y,n.lastKnownX-n.x),1);
+        // A successful flank can be the attack window. Do not always retreat
+        // after reaching a perfect unseen position with a clear approach.
+        if(niekReadyForAmbush())niekBeginAmbush('flank');
+      }
+    } else if(niekReadyForAmbush()){
+      niekBeginAmbush('flank');
+    } else if((n.peekT-=dt)<=0){n.activity='withdraw';n.waitT=.15;}
+  } else if(n.activity==='withdraw'){
+    if((n.waitT-=dt)<=0){
+      if(niekSetPath(n.coverX??n.x,n.coverY??n.y))n.activity='returnCover';
+      else {n.activity='chooseCover';n.stateT=0;}
+    }
+  } else if(n.activity==='returnCover'){
+    if(niekMove(dt,2.0)){n.activity='chooseCover';n.stateT=0;n.waitT=rand(.18,.42);}
+  } else if(n.activity==='commit'){
+    n.a=niekAngleMix(n.a,Math.atan2((n.lastKnownY??P.y)-n.y,(n.lastKnownX??P.x)-n.x),Math.min(1,dt*6));
+    if((n.waitT-=dt)<=0){n.activity='charge';n.stateT=0;n.chargeT=0;beep(92,.16,'sawtooth',.075,46);sh(.17,.05,'lowpass',125,46,.8,0,.005);}
+  } else if(n.activity==='charge'){
+    n.chargeT+=dt;
+    const visibleNow=!P.inLocker&&niekCanSeePlayer();
+    if(visibleNow){n.lastKnownX=P.x;n.lastKnownY=P.y;n.lastSeenAt=n.activityT;n.ambushLostT=0;}
+    else n.ambushLostT+=dt;
+    const knownDistance=n.lastKnownX==null?99:Math.hypot(n.lastKnownX-n.x,n.lastKnownY-n.y);
+    if(visibleNow&&Math.hypot(P.x-n.x,P.y-n.y)<.72){niekBeginCapture();return;}
+    if(knownDistance>13||n.ambushLostT>3.5||n.chargeT>5.2){
+      n.state='watching';n.activity='retreat';n.confidence=Math.max(.22,n.confidence-.30);n.retreatUntil=n.activityT+rand(15,20);niekPickCover(P.x,P.y,true);
+    } else if(n.thinkT<=0){
+      n.thinkT=.16;
+      // Only update from an actual sighting. Otherwise pursue the last place
+      // seen, slightly extrapolated along the last observed direction.
+      const age=n.activityT-n.lastSeenAt;
+      const predict=visibleNow?0:Math.min(1.25,Math.max(0,age)*.32);
+      const tx=(P.inLocker&&n.lockerKnown)?n.lockerKnown.x+n.lockerKnown.fx*.62:(n.lastKnownX??P.x)+(n.lastDirectionX||0)*predict;
+      const ty=(P.inLocker&&n.lockerKnown)?n.lockerKnown.y+n.lockerKnown.fy*.62:(n.lastKnownY??P.y)+(n.lastDirectionY||0)*predict;
+      niekSetPath(tx,ty);
+    }
+    if(n.path.length)niekMove(dt,5.15);
+    if(!P.inLocker&&los(n.x,n.y,P.x,P.y)&&Math.hypot(n.x-P.x,n.y-P.y)<.82){niekBeginCapture();return;}
+  }
+
+  // The Sandbox override pins a primary state, but keeps the sub-behaviour
+  // running so the selected state can be inspected rather than overwritten.
+  if(selectedMode==='sandbox'&&n.sandboxModeOverride){
+    if(n.sandboxModeOverride==='ambush'&&n.state!=='ambush'&&!n.capture){n.state='ambush';n.activity='commit';n.waitT=.32;n.ambushLostT=0;n.lastKnownX=P.x;n.lastKnownY=P.y;n.lastSeenAt=n.activityT;}
+    else if(n.sandboxModeOverride==='pursuit'&&n.state!=='ambush')n.state='pursuit';
+    else if(n.sandboxModeOverride==='watching'&&n.state!=='ambush')n.state='watching';
+    else if(n.sandboxModeOverride==='roaming'&&n.state!=='ambush')n.state='roaming';
+  }
+  if(n.stepT<=0&&n.path.length&&n.activity==='retreat'){
+    const pan=Math.sin(Math.atan2(n.y-P.y,n.x-P.x)-P.a);
+    thud(.095,pan);n.stepT=rand(.32,.5);
+  }
+  if(selectedMode==='sandbox')syncSandboxNiekReadout();
+}
+
+function niekAngleMix(a,b,k) { return a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*k; }
 /* ---------- Update ---------- */
+
+/* =========================================================
+   LARS BOSSFIGHT — a self-contained branch of the main game.
+   Normal game movement/aiming is untouched until the opening cinematic ends.
+   ========================================================= */
+const bossCoverCells=[[4,5],[11,5],[4,10],[11,10],[7,8],[9,8],[6,3],[10,3]];
+const bossGrid = [
+ '################',
+ '#..............#',
+ '#..##......##..#',
+ '#..............#',
+ '#.....#..#.....#',
+ '#..............#',
+ '#.##........##.#',
+ '#..............#',
+ '#..............#',
+ '#..............#',
+ '#.##........##.#',
+ '#..............#',
+ '#.....#..#.....#',
+ '#..............#',
+ '#..............#',
+ '################'
+];
+const BOSS_FOV=1.38;
+const BOSS_FOCAL=RW*.5/Math.tan(BOSS_FOV*.5);
+let boss = null;
+let bossDepthBuffer = new Float32Array(RW);
+let bossAudioNodes = null;
+function bossMusicStart(){
+  try{
+    bossMusicStop(); audio(); if(!ac)return;
+    const master=ac.createGain(); master.gain.value=.0001; master.connect(ac.destination);
+    master.gain.setTargetAtTime(.032,ac.currentTime,.45);
+    bossAudioNodes={master,voices:[],step:0,next:0};
+  }catch(e){}
+}
+function bossMusicStop(){
+  try{if(bossAudioNodes){bossAudioNodes.master.gain.setTargetAtTime(.0001,ac.currentTime,.08);for(const n of bossAudioNodes.voices||[])try{n.stop(ac.currentTime+.12)}catch(e){}bossAudioNodes=null;}}catch(e){bossAudioNodes=null;}
+}
+function bossMusicTick(dt){
+  if(!bossAudioNodes||!boss)return;
+  bossAudioNodes.next-=dt;if(bossAudioNodes.next>0)return;
+  const seq=boss.phase===2?[73.42,110,146.83,98,164.81,123.47,82.41,130.81]:[82.41,98,123.47,110,73.42,146.83];
+  const note=seq[bossAudioNodes.step++%seq.length];bossAudioNodes.next=boss.phase===2?.29:.42;
+  try{const o=ac.createOscillator(),g=ac.createGain(),f=ac.createBiquadFilter();o.type='triangle';o.frequency.setValueAtTime(note,ac.currentTime);f.type='lowpass';f.frequency.value=boss.phase===2?760:520;g.gain.setValueAtTime(.0001,ac.currentTime);g.gain.exponentialRampToValueAtTime(.09,ac.currentTime+.025);g.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+.32);o.connect(f);f.connect(g);g.connect(bossAudioNodes.master);o.start();o.stop(ac.currentTime+.34);bossAudioNodes.voices.push(o);if(bossAudioNodes.voices.length>12)bossAudioNodes.voices.shift();}catch(e){}
+}
+function bossSfx(kind){
+  try{audio();if(!ac)return;const t=ac.currentTime;
+    if(kind==='shot'){
+      // Short layered report: sharp filtered crack, low mechanical body, brief room tail.
+      const n=ac.createBufferSource(),buf=ac.createBuffer(1,Math.floor(ac.sampleRate*.16),ac.sampleRate),d=buf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,3.2);n.buffer=buf;
+      const hp=ac.createBiquadFilter(),ng=ac.createGain();hp.type='highpass';hp.frequency.value=680;ng.gain.setValueAtTime(.0001,t);ng.gain.exponentialRampToValueAtTime(.34,t+.002);ng.gain.exponentialRampToValueAtTime(.0001,t+.115);n.connect(hp);hp.connect(ng);ng.connect(ac.destination);n.start(t);n.stop(t+.16);
+      const o=ac.createOscillator(),og=ac.createGain(),lp=ac.createBiquadFilter();o.type='sine';o.frequency.setValueAtTime(104,t);o.frequency.exponentialRampToValueAtTime(43,t+.09);lp.type='lowpass';lp.frequency.value=180;og.gain.setValueAtTime(.0001,t);og.gain.exponentialRampToValueAtTime(.42,t+.003);og.gain.exponentialRampToValueAtTime(.0001,t+.19);o.connect(lp);lp.connect(og);og.connect(ac.destination);o.start(t);o.stop(t+.2);
+      const tail=ac.createDelay(.2),tg=ac.createGain(),tf=ac.createBiquadFilter();tf.type='lowpass';tf.frequency.value=900;tail.delayTime.value=.075;tg.gain.value=.12;ng.connect(tail);tail.connect(tf);tf.connect(tg);tg.connect(ac.destination);
+    } else if(kind==='slam'){thud(.3,0);noise(.1,.16);beep(54,.22,'sine',.18,28);}
+    else if(kind==='eye'){beep(390,.12,'triangle',.07,170);sh(.12,.012,'bandpass',850,220,.18,0,.005);}
+  }catch(e){}
+}
+function bossParticle(x,y,color='#ffdca0',n=8){if(!boss)return;for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,v=1+Math.random()*4;boss.particles.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:.25+Math.random()*.45,max:.7,color,size:1+Math.random()*2});}}
+const bossLines = {
+  intro: ['...You did WHAT?', 'You picked that up?', 'Oh. Oh, that is NOT supposed to happen.'],
+  phase2: ['Wait. No. That is not how this ends.', 'You are making this very difficult.', 'FINE. LETS MAKE THIS INTERESTING.'],
+  eye: ['THEY ARE HELPING ME. STOP THAT.', 'WHY ARE YOU SHOOTING THE EYES?!']
+};
+function beginBossIntro() {
+  if (state === 'bossIntro' || state === 'boss' || state === 'bossEnd') return;
+  shotgun = true; zoomHeld = false; panelOpen = false; P.inLocker = false;
+  boss = {
+    mode:'intro', clock:0, line:0, lineT:0, phase:1, hp:140, maxHp:140, playerHp:100,
+    x:8, y:12.4, yaw:-Math.PI/2, yawTarget:-Math.PI/2, aimX:0, aimY:0, recoil:0, flash:0, fireCd:0,
+    larsX:8, larsY:3.6, attackT:2.8, attack:null, attackWarn:0, attackKind:'', projectiles:[],
+    eyes:[], shake:0, transition:0, hurt:0, defeat:false, 
+    mouth:0, dialogue:'...You did WHAT?', dialogueT:3.1, bossDistort:0, kills:0,
+    arenaSeed:Math.random()*1000, lastShot:0, camBob:0, vx:0, vy:0, playerVx:0, playerVy:0, music:null, particles:[], bossMoveT:0, mouthPhase:0, phase2Pulse:0, jumpZ:0, jumpV:0, aimKick:0
+  };
+  state='bossIntro'; endT=0; msg=''; msgT=0; speechCaption=''; speechCaptionTimer=0;
+  document.body.classList.add('boss-mode'); bossMusicStart();
+  if (droneG) droneG.gain.value=0; if (chaseG) chaseG.gain.value=0; if (lbG) lbG.gain.value=0; if (loreDroneG) loreDroneG.gain.value=0;
+  beep(72,.8,'sine',.12,28); sh(.8,.08,'lowpass',180,35,2.5,0,.04);
+}
+function bossSolid(x,y) {
+  const ix=Math.floor(x), iy=Math.floor(y);
+  return !bossGrid[iy] || bossGrid[iy][ix] !== '.' || bossCoverCells.some(([cx,cy])=>cx===ix&&cy===iy);
+}
+function bossCanMove(x,y,r=.22) {
+  return !bossSolid(x-r,y-r)&&!bossSolid(x+r,y-r)&&!bossSolid(x-r,y+r)&&!bossSolid(x+r,y+r);
+}
+function bossLineClear(x1,y1,x2,y2) {
+  const d=Math.hypot(x2-x1,y2-y1), n=Math.max(1,Math.ceil(d*18));
+  for(let i=1;i<n;i++){const q=i/n;if(bossSolid(x1+(x2-x1)*q,y1+(y2-y1)*q))return false;} return true;
+}
+function bossSay(line,d=2.6) { boss.dialogue=line; boss.dialogueT=d; boss.mouth=d; }
+function bossDamagePlayer(amount) {
+  boss.playerHp=Math.max(0,boss.playerHp-amount); boss.hurt=.55; boss.shake=.32;
+  beep(90,.16,'sawtooth',.12,45); if(boss.playerHp<=0){boss.playerLost=true;boss.mode='defeat';boss.clock=0;}
+}
+function bossBeginPhase2(){
+  boss.phase=2; boss.hp=180; boss.maxHp=180; boss.transition=3.5; boss.mode='phaseTransition'; boss.clock=0;
+  boss.eyes=[{x:3.1,y:4.3,hp:32,max:32,alive:true,phase:0},{x:12.8,y:4.5,hp:32,max:32,alive:true,phase:1},{x:8,y:7.1,hp:32,max:32,alive:true,phase:2}];
+  bossSay('Wait. No. That is not how this ends.',3.1); bossMusicStart();bossSfx('slam');sh(1.2,.075,'bandpass',420,75,3,0,.03);
+}
+function bossUpdate(dt){
+  boss.clock+=dt; bossMusicTick(dt); boss.dialogueT=Math.max(0,boss.dialogueT-dt); boss.camBob+=dt*7; boss.recoil=Math.max(0,boss.recoil-dt*3.8); boss.flash=Math.max(0,boss.flash-dt*11); boss.aimKick=Math.max(0,boss.aimKick-dt*7); boss.hurt=Math.max(0,boss.hurt-dt*2); boss.shake=Math.max(0,boss.shake-dt);
+  if(boss.mode==='intro'){
+    if(boss.clock>1.35 && boss.clock<1.42) bossSay('You picked that up?',2.2);
+    if(boss.clock>2.65 && boss.clock<2.72) bossSay('Oh. Oh, that is NOT supposed to happen.',2.5);
+    if(boss.clock>4.9){boss.mode='collapse';boss.clock=0;sh(1.5,.09,'lowpass',110,30,4,0,.02);}
+    return;
+  }
+  if(boss.mode==='collapse'){
+    if(boss.clock>4.2){boss.mode='fight';boss.clock=0;state='boss';bossSay('COME ON THEN.',1.7);try{lockMouse();}catch(e){}}
+    return;
+  }
+  if(boss.mode==='phaseTransition'){
+    if(boss.clock>1.5 && boss.clock<1.58) bossSay('You are making this very difficult.',2.2);
+    if(boss.clock>2.55 && boss.clock<2.62) bossSay('FINE. LETS MAKE THIS INTERESTING.',2.5);
+    if(boss.clock>boss.transition){boss.mode='fight';boss.clock=0;boss.attackT=1.8;state='boss';}
+    return;
+  }
+  if(boss.mode==='defeat'){
+    if(boss.clock>3.4){boss.mode='end';state='bossEnd';endT=0;}
+    return;
+  }
+  if(boss.mode==='end') return;
+  if(boss.mode!=='fight') return;
+  const yawDelta=Math.atan2(Math.sin(boss.yawTarget-boss.yaw),Math.cos(boss.yawTarget-boss.yaw));boss.yaw+=yawDelta*(1-Math.exp(-dt*9));
+  const fwd=(keys['KeyW']||keys['ArrowUp']?1:0)-(keys['KeyS']||keys['ArrowDown']?1:0);
+  const str=(keys['KeyD']?1:0)-(keys['KeyA']?1:0);
+  const sp=(keys['ShiftLeft']||keys['ShiftRight'])?7.0:5.0;
+  const ca=Math.cos(boss.yaw),sa=Math.sin(boss.yaw),mag=Math.hypot(fwd,str)||1;
+  const targetVX=(ca*fwd-sa*str)/mag*sp,targetVY=(sa*fwd+ca*str)/mag*sp;
+  const accel=1-Math.exp(-dt*14);boss.playerVx+=(targetVX-boss.playerVx)*accel;boss.playerVy+=(targetVY-boss.playerVy)*accel;
+  if(boss.jumpZ>0||boss.jumpV>0){boss.jumpV-=18*dt;boss.jumpZ=Math.max(0,boss.jumpZ+boss.jumpV*dt);if(boss.jumpZ===0)boss.jumpV=0;}
+  const vx=boss.playerVx*dt,vy=boss.playerVy*dt;
+  if(bossCanMove(boss.x+vx,boss.y))boss.x+=vx;else boss.playerVx*=-.18;
+  if(bossCanMove(boss.x,boss.y+vy))boss.y+=vy;else boss.playerVy*=-.18;
+  if(boss.fireCd>0)boss.fireCd-=dt;
+  if(boss.attack){
+    boss.attackWarn-=dt;
+    if(boss.attackWarn<=0){
+      const a=boss.attack, d=Math.hypot(boss.x-a.x,boss.y-a.y);
+      if(a.kind==='slam'){
+        if(d<3.1 && boss.jumpZ<.55 && bossLineClear(a.x,a.y,boss.x,boss.y))bossDamagePlayer(24);
+        boss.projectiles.push({x:a.x,y:a.y,vx:0,vy:0,r:1.9,life:.62,kind:'ring'});bossSfx('slam');
+      } else if(a.kind==='beam'){
+        const dx=Math.cos(a.ang),dy=Math.sin(a.ang),along=(boss.x-a.x)*dx+(boss.y-a.y)*dy,side=Math.abs((boss.x-a.x)*dy-(boss.y-a.y)*dx);
+        if(along>0&&along<14&&side<.62&&bossLineClear(a.x,a.y,boss.x,boss.y))bossDamagePlayer(22);
+        bossSfx('slam');
+      } else if(a.kind==='burst'){
+        if(d<4.0)bossDamagePlayer(18);bossSfx('slam');
+      } else if(a.kind==='eyeVolley'){
+        for(let k=0;k<3;k++){const ang=Math.atan2(boss.y-boss.larsY,boss.x-boss.larsX)+(k-1)*.18;boss.projectiles.push({x:boss.larsX,y:boss.larsY,vx:Math.cos(ang)*4.3,vy:Math.sin(ang)*4.3,r:.28,life:4,kind:'flyingEye',phase:Math.random()*6});}bossSfx('eye');
+      } else if(a.kind==='fistRain'){
+        for(let k=0;k<3;k++){const ox=(k-1)*1.35;boss.projectiles.push({x:clamp(boss.x+ox,1,15),y:clamp(boss.y+rand(-1.4,1.4),1,15),vx:0,vy:0,r:.9,life:1.15,kind:'fallingFist',warn:.45});}bossSfx('slam');
+      }
+      boss.attack=null; boss.attackT=rand(boss.phase===2?1.05:1.5,boss.phase===2?1.8:2.6); sh(.25,.04,'lowpass',160,60,.7,0,.02);
+    }
+  } else if((boss.attackT-=dt)<=0){
+    const roll=Math.random();
+    if(boss.phase===1){
+      if(roll<.28){boss.attack={kind:'slam',x:boss.x,y:boss.y};boss.attackWarn=.92;boss.attackKind='GROUND SLAM';}
+      else if(roll<.53){boss.attack={kind:'beam',x:boss.larsX,y:boss.larsY,ang:Math.atan2(boss.y-boss.larsY,boss.x-boss.larsX)};boss.attackWarn=1.05;boss.attackKind='CHARGED LINE';}
+      else if(roll<.78){boss.attack={kind:'fistRain'};boss.attackWarn=1.05;boss.attackKind='INCOMING FISTS';}
+      else {boss.attack={kind:'burst',x:boss.larsX,y:boss.larsY};boss.attackWarn=.8;boss.attackKind='SHOCKWAVE';}
+    }else{
+      if(roll<.25){boss.attack={kind:'slam',x:boss.x,y:boss.y};boss.attackWarn=.68;boss.attackKind='ERASURE';}
+      else if(roll<.52){boss.attack={kind:'eyeVolley'};boss.attackWarn=.62;boss.attackKind='HUNTING EYES';}
+      else if(roll<.76){boss.attack={kind:'fistRain'};boss.attackWarn=.8;boss.attackKind='FALLING HANDS';}
+      else {boss.attack={kind:'beam',x:boss.larsX,y:boss.larsY,ang:Math.atan2(boss.y-boss.larsY,boss.x-boss.larsX)};boss.attackWarn=.82;boss.attackKind='EYE BEAM';}
+    }
+  }
+  // Lars actively hunts, strafes, and commits to short lunges instead of standing still.
+  boss.bossMoveT-=dt;
+  if(!boss.attack){
+    const adx=boss.x-boss.larsX,ady=boss.y-boss.larsY,ad=Math.hypot(adx,ady)||1;
+    const phaseBias=boss.phase===2?1.6:0.8,strafe=Math.sin(boss.clock*2.15+phaseBias)*.92;
+    const dirX=adx/ad,dirY=ady/ad;let speed=boss.phase===2?2.65:2.15;if(ad>5)speed*=1.18;if(ad<2.1)speed*=.72;
+    const tx=dirX*speed+(-dirY)*strafe,ty=dirY*speed+dirX*strafe;
+    const choices=[0,.42,-.42,.85,-.85,1.35,-1.35];let best=null,bestScore=-1e9;
+    for(const turn of choices){const c=Math.cos(turn),si=Math.sin(turn),vx=(tx*c-ty*si),vy=(tx*si+ty*c),nx=boss.larsX+vx*dt*1.7,ny=boss.larsY+vy*dt*1.7;if(!bossCanMove(nx,ny))continue;const nd=Math.hypot(boss.x-nx,boss.y-ny);const score=-Math.abs(nd-(boss.phase===2?2.5:3.1)) + (bossLineClear(nx,ny,boss.x,boss.y)?.5:0) - Math.abs(turn)*.16;if(score>bestScore){bestScore=score;best={vx,vy};}}
+    if(best){const a=1-Math.exp(-dt*6);boss.vx+=(best.vx-boss.vx)*a;boss.vy+=(best.vy-boss.vy)*a;const mx=boss.vx*dt,my=boss.vy*dt;if(bossCanMove(boss.larsX+mx,boss.larsY))boss.larsX+=mx;if(bossCanMove(boss.larsX,boss.larsY+my))boss.larsY+=my;}
+  }
+  else {boss.vx*=Math.exp(-dt*5);boss.vy*=Math.exp(-dt*5);}
+  if(boss.phase===2){
+    for(const eye of boss.eyes){if(!eye.alive)continue;eye.x=8+Math.cos(boss.clock*.55+eye.phase)*5.0;eye.y=5.4+Math.sin(boss.clock*.8+eye.phase)*1.1; if(boss.hp<boss.maxHp && Math.hypot(eye.x-boss.larsX,eye.y-boss.larsY)<9)boss.hp=Math.min(boss.maxHp,boss.hp+dt*4.8);}
+  }
+  for(const q of boss.projectiles){q.life-=dt;
+    if(q.kind==='flyingEye'){
+      const dx=boss.x-q.x,dy=boss.y-q.y,d=Math.hypot(dx,dy)||1;const steer=1-Math.exp(-dt*1.7);const speed=Math.hypot(q.vx,q.vy);q.vx+=(dx/d*speed-q.vx)*steer;q.vy+=(dy/d*speed-q.vy)*steer;q.x+=q.vx*dt;q.y+=q.vy*dt;
+      if(d<.55&&bossLineClear(q.x,q.y,boss.x,boss.y)){bossDamagePlayer(13);q.life=0;bossParticle(q.x,q.y,'#d9eaff',10);}
+      if(bossSolid(q.x,q.y)){q.life=0;bossParticle(q.x,q.y,'#c9d9e8',7);}
+    } else if(q.kind==='fallingFist'){
+      q.warn-=dt;if(q.warn<=0&&!q.hit){q.hit=true;if(boss.jumpZ<.65&&Math.hypot(boss.x-q.x,boss.y-q.y)<1.05)bossDamagePlayer(19);bossParticle(q.x,q.y,'#d9c8bd',14);q.life=.18;bossSfx('slam');}
+    }
+  } boss.projectiles=boss.projectiles.filter(q=>q.life>0);
+  for(const p of boss.particles){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=Math.exp(-dt*2);p.vy*=Math.exp(-dt*2);}boss.particles=boss.particles.filter(p=>p.life>0);
+  if(boss.hurt>0 && boss.playerHp<=0)boss.mode='defeat';
+}
+function bossShoot(){
+  if(!boss||boss.mode!=='fight'||boss.fireCd>0)return;
+  boss.fireCd=.24; boss.recoil=1; boss.flash=1; boss.lastShot=boss.clock;
+  bossSfx('shot'); boss.aimKick=1;
+  const shotYaw=boss.yaw+boss.aimX*.48, shotPitch=boss.aimY;
+  bossParticle(boss.x+Math.cos(shotYaw)*.72,boss.y+Math.sin(shotYaw)*.72,'#ffdca0',15);
+  const targets=[{x:boss.larsX,y:boss.larsY,r:boss.phase===2?.65:.72,kind:'lars'}];
+  if(boss.phase===2)for(let i=0;i<boss.eyes.length;i++){const e=boss.eyes[i];if(e.alive)targets.push({...e,r:.42,kind:'eye',idx:i});}
+  let hit=null, best=Infinity;
+  for(const o of targets){
+    const a=Math.atan2(o.y-boss.y,o.x-boss.x),delta=Math.atan2(Math.sin(a-shotYaw),Math.cos(a-shotYaw)),d=Math.hypot(o.x-boss.x,o.y-boss.y);
+    if(Math.abs(delta)<(.035+o.r/d*.22) && Math.abs(shotPitch)<.72 && d<18 && bossLineClear(boss.x,boss.y,o.x,o.y) && d<best){hit=o;best=d;}
+  }
+  if(hit){
+    if(hit.kind==='eye'){const e=boss.eyes[hit.idx];e.hp-=22;if(e.hp<=0){e.alive=false;boss.kills++;bossSay('HEY! LEAVE THOSE ALONE!',1.6);}}
+    else {boss.hp=Math.max(0,boss.hp-(boss.phase===1?14:10));if(boss.hp<=0){if(boss.phase===1)bossBeginPhase2();else{boss.mode='defeat';boss.clock=0;bossSay('...okay. You win.',2.2);}}}
+  }
+}
+function bossMouse(dx,dy){
+  const zoom=zoomHeld?.48:1;
+  const sx=dx*.00155*zoom,sy=dy*.00135*zoom;
+  // Bodycam-like coupling: every mouse movement nudges the view and the weapon.
+  // The camera takes part immediately; the gun retains a smaller independent offset.
+  boss.yawTarget+=sx*.58;
+  boss.aimX=clamp(boss.aimX+sx*.42/.00155,-.62,.62);
+  boss.aimY=clamp(boss.aimY+sy/.00135,-.48,.48);
+}
+function bossCastWalls(){
+  const sky=ctx.createLinearGradient(0,0,0,RH/2);sky.addColorStop(0,boss.phase===2?'#140a20':'#17151d');sky.addColorStop(1,'#39303b');ctx.fillStyle=sky;ctx.fillRect(0,0,RW,RH/2);
+  const floor=ctx.createLinearGradient(0,RH/2,0,RH);floor.addColorStop(0,'#29232c');floor.addColorStop(1,boss.phase===2?'#07050b':'#111015');ctx.fillStyle=floor;ctx.fillRect(0,RH/2,RW,RH/2);
+  const fov=BOSS_FOV;const horizon=RH/2+Math.sin(boss.camBob)*Math.min(1.8,Math.hypot(boss.playerVx,boss.playerVy)*.32)-boss.jumpZ*13;
+  if(bossDepthBuffer.length!==RW)bossDepthBuffer=new Float32Array(RW);
+  for(let x=0;x<RW;x++){
+    const ang=boss.yaw+Math.atan((2*x/RW-1)*Math.tan(fov/2));const rx=Math.cos(ang),ry=Math.sin(ang);let d=0,hit=false;
+    while(d<24&&!hit){d+=.035;if(bossSolid(boss.x+rx*d,boss.y+ry*d))hit=true;}
+    const corrected=d*Math.cos(ang-boss.yaw);bossDepthBuffer[x]=corrected;const h=Math.min(RH*1.6,118/Math.max(.08,corrected));
+    const shade=clamp(1-d/17,.12,.9)*(boss.phase===2?.72:1);ctx.fillStyle=boss.phase===2?`rgba(112,57,135,${shade})`:`rgba(125,111,128,${shade})`;ctx.fillRect(x,horizon-h/2,1,h);
+    if(x%12===0){ctx.fillStyle=`rgba(255,255,255,${.025*shade})`;ctx.fillRect(x,horizon-h/2,1,h);}
+  }
+  // arena cover columns are rendered as world-space billboards, with depth sorting.
+}
+function bossProjectBillboard(x,y,height,top='#57505c',side='#1b1820'){
+  const dx=x-boss.x,dy=y-boss.y,depth=dx*Math.cos(boss.yaw)+dy*Math.sin(boss.yaw),lat=-dx*Math.sin(boss.yaw)+dy*Math.cos(boss.yaw);if(depth<.25)return;
+  const sx=RW/2+lat/depth*BOSS_FOCAL,w=RW*.36/depth,h=height*118/depth,base=RH/2+50/depth;
+  if(sx+w/2<0||sx-w/2>RW)return;
+  ctx.fillStyle=side;ctx.fillRect(sx-w/2,base-h,w,h);ctx.fillStyle=top;ctx.fillRect(sx-w/2,base-h,w,Math.max(2,h*.12));
+  ctx.fillStyle='rgba(255,255,255,.08)';ctx.fillRect(sx-w/2,base-h,w*.12,h);
+}
+function bossDrawWorld(){
+  bossCastWalls();
+  // Lars sprite projection.
+  const dx=boss.larsX-boss.x,dy=boss.larsY-boss.y,depth=dx*Math.cos(boss.yaw)+dy*Math.sin(boss.yaw),lat=-dx*Math.sin(boss.yaw)+dy*Math.cos(boss.yaw);
+  if(depth>.3 && bossLineClear(boss.x,boss.y,boss.larsX,boss.larsY)){const sx=RW/2+lat/depth*BOSS_FOCAL,sz=clamp(170/depth,18,190),sy=RH/2+58/depth;
+    const col=clamp(Math.round(sx),0,RW-1);if(sx+sz/2>0&&sx-sz/2<RW&&depth<bossDepthBuffer[col]-.08){ctx.save();if(boss.phase===2){ctx.globalAlpha=.82;ctx.filter=`hue-rotate(${Math.sin(boss.clock*7)*90+130}deg) contrast(1.6) saturate(1.8)`;ctx.translate(Math.sin(boss.clock*9)*3,Math.cos(boss.clock*7)*2);}
+      const image=IMG.near||IMG.idle||larsC;if(boss.mode==='intro'){ctx.translate(Math.sin(boss.clock*29)*2,Math.sin(boss.clock*18)*1.2);}ctx.drawImage(image,sx-sz/2,sy-sz,sz,sz);
+      if(boss.phase===2){ctx.globalAlpha=.24;ctx.globalCompositeOperation='screen';ctx.drawImage(image,sx-sz/2+5,sy-sz-2,sz,sz);ctx.globalCompositeOperation='source-over';}
+      // Subtle animated mouth on the world sprite during dialogue.
+      if(boss.dialogueT>0){ctx.filter='none';ctx.globalAlpha=1;ctx.fillStyle='#09070a';ctx.beginPath();ctx.ellipse(sx,sy-sz*.34,sz*.072,sz*(.012+.038*bossMouthValue()),0,0,Math.PI*2);ctx.fill();}
+      ctx.restore();
+    }
+  }
+  if(boss.phase===2){
+    for(const e of boss.eyes){if(!e.alive)continue;const ex=e.x-boss.x,ey=e.y-boss.y,dep=ex*Math.cos(boss.yaw)+ey*Math.sin(boss.yaw),side=-ex*Math.sin(boss.yaw)+ey*Math.cos(boss.yaw);if(dep<.3)continue;const sx=RW/2+side/dep*BOSS_FOCAL,sy=RH/2+36/dep,r=clamp(18/dep,2,12);bossDrawEye(sx,sy,r,boss.clock*2+e.phase);
+      if(bossLineClear(e.x,e.y,boss.larsX,boss.larsY)){const lx=boss.larsX-boss.x,ly=boss.larsY-boss.y,ld=lx*Math.cos(boss.yaw)+ly*Math.sin(boss.yaw),ls=-lx*Math.sin(boss.yaw)+ly*Math.cos(boss.yaw);if(ld>.2){const bx=RW/2+ls/ld*BOSS_FOCAL,by=RH/2+58/ld-170/ld;ctx.save();ctx.globalAlpha=.24+.18*Math.sin(boss.clock*8);ctx.strokeStyle='#d99cff';ctx.lineWidth=1.3;ctx.shadowBlur=7;ctx.shadowColor='#d99cff';ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(bx,by);ctx.stroke();ctx.restore();}}
+    }
+  }
+  // Threats are world-space billboards, rendered only when not hidden by arena geometry.
+  for(const q of boss.projectiles){const dx=q.x-boss.x,dy=q.y-boss.y,dep=dx*Math.cos(boss.yaw)+dy*Math.sin(boss.yaw),side=-dx*Math.sin(boss.yaw)+dy*Math.cos(boss.yaw);if(dep<.25)continue;const sx=RW/2+side/dep*BOSS_FOCAL,drop=q.kind==='fallingFist'?clamp((.45-Math.max(0,q.warn))/.45,0,1):1,sy=RH/2+45/dep-(q.kind==='fallingFist'?(1-drop)*RH*.42:0),r=clamp((q.kind==='fallingFist'?38:20)/dep,2,25),col=clamp(Math.round(sx),0,RW-1);if(dep>bossDepthBuffer[col]+.1)continue;if(q.kind==='flyingEye')bossDrawEye(sx,sy,r,boss.clock*4+q.phase);else if(q.kind==='fallingFist'){if(q.warn>0){ctx.save();ctx.globalAlpha=.25+.35*Math.sin(boss.clock*24);ctx.strokeStyle='#ffb6a8';ctx.lineWidth=1.5;ctx.beginPath();ctx.ellipse(sx,RH/2+45/dep,r*1.2,r*.45,0,0,Math.PI*2);ctx.stroke();ctx.restore();}ctx.save();ctx.fillStyle='#b9a49a';ctx.shadowBlur=12;ctx.shadowColor='#d9b5a0';ctx.beginPath();ctx.ellipse(sx,sy,r*.8,r*1.2,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#55413b';ctx.fillRect(sx-r*.45,sy-r*.15,r*.9,r*.4);ctx.restore();}}
+  for(const p of boss.particles){const dx=p.x-boss.x,dy=p.y-boss.y,dep=dx*Math.cos(boss.yaw)+dy*Math.sin(boss.yaw),side=-dx*Math.sin(boss.yaw)+dy*Math.cos(boss.yaw);if(dep<.25)continue;const sx=RW/2+side/dep*BOSS_FOCAL,sy=RH/2+45/dep;ctx.globalAlpha=clamp(p.life/p.max,0,1);ctx.fillStyle=p.color;ctx.fillRect(sx,sy,p.size,p.size);ctx.globalAlpha=1;}
+}
+function bossMouthValue(){return boss&&boss.dialogueT>0?Math.abs(Math.sin(boss.clock*18.5))*.9+.1:0;}
+function bossDrawEye(sx,sy,r,phase=0){ctx.save();ctx.shadowBlur=10;ctx.shadowColor='#d8eaff';const g=ctx.createRadialGradient(sx-r*.2,sy-r*.2,1,sx,sy,r*1.2);g.addColorStop(0,'#fff');g.addColorStop(.65,'#d8dce2');g.addColorStop(1,'#777d88');ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(sx,sy,r*1.42,r*.82,Math.sin(phase)*.12,0,Math.PI*2);ctx.fill();ctx.strokeStyle='rgba(110,30,40,.6)';ctx.lineWidth=Math.max(.5,r*.06);for(let i=0;i<5;i++){const a=i*1.25+phase;ctx.beginPath();ctx.moveTo(sx+Math.cos(a)*r*.65,sy+Math.sin(a)*r*.42);ctx.lineTo(sx+Math.cos(a)*r*1.25,sy+Math.sin(a)*r*.7);ctx.stroke();}ctx.fillStyle='#5a8b9c';ctx.beginPath();ctx.arc(sx,sy,r*.43,0,Math.PI*2);ctx.fill();ctx.fillStyle='#101820';ctx.beginPath();ctx.arc(sx,sy,r*.22,0,Math.PI*2);ctx.fill();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(sx-r*.09,sy-r*.1,r*.08,0,Math.PI*2);ctx.fill();ctx.restore();}
+function bossDialogue(){
+  if(boss.dialogueT<=0)return;const alpha=clamp(boss.dialogueT*2,0,1);ctx.save();ctx.globalAlpha=alpha;
+  ctx.fillStyle='rgba(5,4,9,.92)';ctx.fillRect(0,0,RW,43);ctx.strokeStyle=boss.phase===2?'#9b65b7':'#b8a8bd';ctx.lineWidth=1;ctx.strokeRect(2,2,RW-4,39);
+  const im=IMG.near||IMG.idle;if(im){ctx.drawImage(im,7,4,34,34);const mouth=1+bossMouthValue()*4;ctx.fillStyle='#080609';ctx.beginPath();ctx.ellipse(24,26,3.2,mouth*.42,0,0,Math.PI*2);ctx.fill();}
+  ctx.fillStyle='#eee7f2';ctx.font='bold 7px Arial';ctx.textAlign='left';ctx.fillText('LARS',48,13);ctx.font='9px Arial';ctx.fillStyle='#fff';ctx.fillText(boss.dialogue,48,27);ctx.restore();
+}
+function drawBossScreen(){
+  if(!boss)return;
+  ctx.save();
+  const shake=boss.shake>0?boss.shake*10:0;ctx.translate(rand(-shake,shake),rand(-shake,shake));
+  if(boss.mode==='intro'){
+    bossDrawWorld();
+    const pulse=.5+.5*Math.sin(boss.clock*5);ctx.fillStyle=`rgba(255,245,230,${.018+pulse*.018})`;ctx.fillRect(0,0,RW,RH);
+    ctx.fillStyle='rgba(0,0,0,.10)';ctx.fillRect(0,0,RW,RH);bossDialogue();
+    ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='bold 8px Georgia';ctx.fillText('— THE SHOT CHANGES EVERYTHING —',RW/2,RH-13);
+  }else if(boss.mode==='collapse'){
+    bossDrawWorld();const q=clamp(boss.clock/3.4,0,1);ctx.fillStyle=`rgba(0,0,0,${q*.28})`;ctx.fillRect(0,0,RW,RH);ctx.strokeStyle=`rgba(220,205,230,${q})`;ctx.lineWidth=2;
+    for(let i=0;i<28;i++){const x=(i*71+boss.arenaSeed)%RW,y=((i*43+boss.arenaSeed*2+boss.clock*42)% (RH+30))-15;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+rand(-12,12),y+rand(8,24));ctx.lineTo(x+rand(-22,22),y+rand(20,42));ctx.stroke();}
+    ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='bold 12px Georgia';ctx.fillText('THE FACILITY IS FALLING APART',RW/2,RH/2);
+  }else if(boss.mode==='phaseTransition'){
+    bossDrawWorld();const k=Math.sin(boss.clock*17)*.5+.5;ctx.fillStyle=`rgba(135,42,165,${.12+k*.22})`;ctx.fillRect(0,0,RW,RH);ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='bold 14px Georgia';ctx.fillText('PHASE TWO',RW/2,RH/2);bossDialogue();
+  }else if(boss.mode==='defeat'){
+    bossDrawWorld();ctx.fillStyle=`rgba(0,0,0,${clamp(boss.clock/3,0,.82)})`;ctx.fillRect(0,0,RW,RH);bossDialogue();
+  }else if(boss.mode==='end'||state==='bossEnd'){
+    ctx.fillStyle='#050407';ctx.fillRect(0,0,RW,RH);ctx.fillStyle='#eee';ctx.textAlign='center';ctx.font='bold 19px Georgia';ctx.fillText(boss.playerLost?'YOU WERE DEFEATED':'LARS DEFEATED',RW/2,75);ctx.font='8px Arial';ctx.fillText(boss.playerLost?'LARS IS STILL STANDING.':'THE ARENA IS QUIET.',RW/2,98);ctx.fillStyle='#8e8296';ctx.fillText('PRESS SPACE TO RETURN',RW/2,154);
+  }else{
+    bossDrawWorld();
+    if(boss.attack){const ratio=clamp(boss.attackWarn,0,1);ctx.save();ctx.globalAlpha=.28+.25*Math.sin(boss.clock*22);ctx.strokeStyle=boss.phase===2?'#dc7cff':'#ff5555';ctx.lineWidth=2;
+      if(boss.attack.kind==='beam'){ctx.beginPath();ctx.moveTo(RW/2,RH/2);ctx.lineTo(RW/2+Math.cos(boss.attack.ang-boss.yaw)*RW,RH/2+Math.sin(boss.attack.ang-boss.yaw)*RH);ctx.stroke();}
+      else{ctx.beginPath();ctx.arc(RW/2,RH/2,30+(1-ratio)*65,0,Math.PI*2);ctx.stroke();if(boss.attack.kind==='fistRain'||boss.attack.kind==='eyeVolley'){ctx.fillStyle='rgba(255,255,255,.08)';for(let k=0;k<5;k++){ctx.beginPath();ctx.arc((k+1)*RW/6,RH*.55+Math.sin(boss.clock*7+k)*12,8+ratio*9,0,Math.PI*2);ctx.fill();}}}ctx.restore();
+      ctx.fillStyle='#fff';ctx.font='bold 7px Arial';ctx.textAlign='center';ctx.fillText('WARNING: '+boss.attackKind,RW/2,57);
+    }
+    // Boss and player health are the only persistent HUD elements.
+    ctx.fillStyle='rgba(0,0,0,.68)';ctx.fillRect(62,49,196,7);ctx.fillStyle=boss.phase===2?'#c76cff':'#d94a4a';ctx.fillRect(62,49,196*boss.hp/boss.maxHp,7);ctx.strokeStyle='#e7dfe9';ctx.strokeRect(62,49,196,7);ctx.fillStyle='#fff';ctx.font='6px Arial';ctx.textAlign='center';ctx.fillText(boss.phase===2?'LARS // UNSTABLE':'LARS',RW/2,46);
+    ctx.fillStyle='rgba(0,0,0,.7)';ctx.fillRect(8,RH-12,66,4);ctx.fillStyle='#d74c55';ctx.fillRect(8,RH-12,66*boss.playerHp/100,4);
+    if(boss.phase===2){ctx.fillStyle='#dcaaff';ctx.font='6px Arial';ctx.textAlign='right';ctx.fillText('EYES DESTROYED '+boss.kills+'/3',RW-8,RH-7);}
+    // No crosshair: the weapon itself communicates the aim direction.
+    const gun=zoomHeld?gunImageRmb:gunImageNormal;
+    if(gun&&gun.complete&&gun.naturalWidth){
+      const maxW=zoomHeld?RW*.43:RW*.48,maxH=zoomHeld?RH*.43:RH*.48;
+      const sc=Math.min(maxW/gun.naturalWidth,maxH/gun.naturalHeight),w=gun.naturalWidth*sc,h=gun.naturalHeight*sc;
+      const baseX=zoomHeld?RW*.50-w*.50:RW-w*.92,baseY=zoomHeld?RH-h*.78:RH-h*.92;
+      ctx.save();const sway=Math.sin(boss.camBob*.5)*Math.min(2.2,Math.hypot(boss.playerVx,boss.playerVy)*.16);
+      ctx.translate((zoomHeld?boss.aimX*11:boss.aimX*16),-boss.aimY*12+boss.recoil*4+boss.jumpZ*4+sway);
+      ctx.drawImage(gun,baseX,baseY,w,h);
+      if(boss.flash>0){ctx.globalAlpha=boss.flash*.65;ctx.fillStyle='#ffe8b9';ctx.shadowBlur=18;ctx.shadowColor='#ffbd75';ctx.beginPath();ctx.ellipse(baseX+w*.83,baseY+h*.12,zoomHeld?10:14,zoomHeld?7:10,0,0,Math.PI*2);ctx.fill();}
+      ctx.restore();
+    }
+    bossDialogue();
+    if(boss.hurt>0){ctx.fillStyle=`rgba(160,10,25,${boss.hurt*.28})`;ctx.fillRect(0,0,RW,RH);}
+    if(boss.phase===2){ctx.globalAlpha=.08+.05*Math.sin(boss.clock*9);ctx.fillStyle='#b75be0';ctx.fillRect(0,0,RW,RH);ctx.globalAlpha=1;}
+  }
+  ctx.restore();
+}
+
 function update(dt, realDt = dt) {
+  if (state === 'bossIntro') { bossUpdate(dt); if (boss && boss.mode === 'intro') { const holdState = state; state = 'play'; update(dt, realDt); state = holdState; } return; }
+  if (state === 'boss' || state === 'bossEnd') { bossUpdate(dt); return; }
   t += dt; if (msgT > 0) msgT -= dt; if (fxT > 0) fxT = Math.max(0, fxT - dt * 1.1);
   hurtFlash = Math.max(0, hurtFlash - dt * 2.6);
   hitShakeT = Math.max(0, hitShakeT - dt);
@@ -2845,7 +4161,7 @@ function update(dt, realDt = dt) {
   }
   P.lookBack += (((actionDown('lookBehind') && !panelOpen && !P.inLocker) ? 1 : 0) - P.lookBack) * Math.min(1, dt * 15);
   P.lookFov = Math.sin(P.lookBack * Math.PI) * .075;
-  const fwd = (P.inLocker || lockerEventBusy) ? 0 : (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), str = (P.inLocker || lockerEventBusy) ? 0 : (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  const fwd = (P.inLocker || lockerEventBusy || !!niek?.capture) ? 0 : (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), str = (P.inLocker || lockerEventBusy || !!niek?.capture) ? 0 : (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   const len = Math.hypot(fwd, str);
   const wx = len ? (Math.cos(P.a) * fwd - Math.sin(P.a) * str) / len : 0, wy = len ? (Math.sin(P.a) * fwd + Math.cos(P.a) * str) / len : 0;
   P.crouching = !P.inLocker && !panelOpen && actionDown('crouch');
@@ -2907,7 +4223,7 @@ function update(dt, realDt = dt) {
   }
   if (shotCooldown > 0) shotCooldown = Math.max(0, shotCooldown - dt);
   if (shotFlash > 0) shotFlash = Math.max(0, shotFlash - dt);
-  const stp = Math.floor(P.bobP / Math.PI); if (stp !== lastStep) { lastStep = stp; if (spd > 1.5) { thud(P.crouching ? .025 : sprint ? .2 : .1, 0); sh(.09, P.crouching ? .035 : sprint ? .22 : .12, 'lowpass', 520, 220, .7, 0, .004); } }   // your own footsteps
+  const stp = Math.floor(P.bobP / Math.PI); if (stp !== lastStep) { lastStep = stp; if (spd > 1.5) { thud(P.crouching ? .025 : sprint ? .2 : .1, 0); sh(.09, P.crouching ? .035 : sprint ? .22 : .12, 'lowpass', 520, 220, .7, 0, .004); if (niek && !P.inLocker) niekHearNoise(P.x, P.y, P.crouching ? 1.05 : sprint ? 4.5 : 2.35); } }   // your own footsteps
   if ((P.tired || P.stam < 35) && (breathT -= dt) <= 0) { const k = clamp(1 - P.stam / 35, .3, 1) * (P.tired ? 1.2 : 1); breathPh ^= 1;   // in, then out
     if (breathPh) sh(.42, .1 * k, 'bandpass', 800, 1250, .9, 0, .16); else sh(.6, .13 * k, 'bandpass', 700, 420, .8, 0, .12); breathT = breathPh ? .5 : .8; }                      // heavy breathing
 
@@ -2970,7 +4286,7 @@ function update(dt, realDt = dt) {
   nearFuse = Math.hypot(FUSE.x - P.x, FUSE.y - P.y) < 1.6;
   if (panelOpen && !nearFuse) closePanel();
 
-  updateLars(dt); if (state !== 'play') return; updateLarsContactDamage(dt); if (state !== 'play') return; updateOwen(dt); if (state !== 'play') return; larsAudio();
+  updateLars(dt); if (state !== 'play') return; updateNiek(dt); if (state !== 'play') return; updateLarsContactDamage(dt); if (state !== 'play') return; updateOwen(dt); if (state !== 'play') return; larsAudio();
   const d = L.d, prox = clamp(1 - d / 14, 0, 1);
   if (selectedMode === 'lore') {
     if (chaseG) chaseG.gain.value = 0;
@@ -3755,8 +5071,31 @@ function drawHealthEffects() {
   ctx.restore();
 }
 
+function drawNiekDeathScreen() {
+  // Close, abrupt crop of Niek's own sprite instead of Lars's standard scare.
+  const image=niekCharacterImage;
+  ctx.fillStyle='#020102';ctx.fillRect(0,0,RW,RH);
+  const impact=clamp(endT/.22,0,1),settle=clamp((endT-.22)/.55,0,1);
+  if(endT<.10){ctx.fillStyle='rgba(238,225,211,'+(.82*(1-endT/.10))+')';ctx.fillRect(0,0,RW,RH);}
+  if(image.complete&&image.naturalWidth){
+    const h=RH*(2.25+settle*.42),w=h*(image.naturalWidth/image.naturalHeight);
+    const shake=endT<.7?rand(-1,1)*(9*(1-endT/.7)+1):0;
+    ctx.save();ctx.translate(RW/2+shake,RH/2+Math.sin(endT*44)*2);
+    ctx.rotate(endT<.45?Math.sin(endT*51)*.035:0);
+    ctx.drawImage(image,-w/2,-h*.51,w,h);ctx.restore();
+  } else {ctx.fillStyle='#d9c2b5';ctx.fillRect(RW/2-72,0,144,RH);}
+  const vignette=ctx.createRadialGradient(RW/2,RH/2,18,RW/2,RH/2,Math.max(RW,RH)*.76);
+  vignette.addColorStop(0,'rgba(0,0,0,0)');vignette.addColorStop(.60,'rgba(12,0,5,.16)');vignette.addColorStop(1,'rgba(0,0,0,.94)');
+  ctx.fillStyle=vignette;ctx.fillRect(0,0,RW,RH);
+  if(endT>.48){ctx.fillStyle='rgba(0,0,0,.64)';ctx.fillRect(0,0,RW,27);txt('NIEK GOT YOU',RW/2,16,15,'#f0e3dc');}
+  if(selectedGameMode==='Endless'&&endT>.8)txt('SCORE  '+formatRunTime(time).split('.')[0],RW/2,42,9,'#ffe49a');
+  if(endT>1.25)txt(quip,RW/2,147,8,'#ddd');
+  if(endT>1.7)txt(deathAside,RW/2,161,8,'#bbaeb1');
+  if(endT>2.4)txt('SPACE TO RETRY',RW/2,175,10,'#ffe14d');
+}
 function draw() {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, RW, RH);
+  if (state === 'boss' || state === 'bossEnd') { drawBossScreen(); return; }
   if (state === 'title') {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (selectedMode === 'lore') {
@@ -3808,9 +5147,9 @@ function draw() {
   larsFrame();
   const things = [{ x: EXIT.x, y: EXIT.y, c: fixed === gens.length ? exitOpen : exitShut, h: .95, l: 0 }];
   if (!(selectedMode === 'sandbox' && !sandboxLarsEnabled)) things.push({ x: L.x, y: L.y, c: larsC, h: L.knocked ? .54 : .95, l: .04 });
+  if (niek && niekCharacterImage.complete && niekCharacterImage.naturalWidth) things.push({ x:niek.x, y:niek.y, c:niekCharacterImage, h:niek.state==='ambush'?1.15:1.03, l:.02, niek:true });
   for (const g of gens) things.push({ kind:'generator', ref:g, x:g.x, y:g.y });
   for (const locker of lockers) things.push({ kind:'locker', ref:locker, x:locker.x, y:locker.y });
-  if (cheatWall) things.push({ x: cheatWall[0], y: cheatWall[1], c: cheatSign, h: .24, l: .48 });
   things.push({ kind:'fuse', x:FUSE.x, y:FUSE.y });
   if (rat && ratImage.complete && ratImage.naturalWidth) things.push({ x:rat.x, y:rat.y, c:ratImage, h:.19, l:0, rat:true });
   if (owen && owen.active && owenImage.complete && owenImage.naturalWidth) things.push({ x:owen.x, y:owen.y, c:owenImage, h:owen.h * (owen.phase === 'windup' ? 1.08 : owen.phase === 'charge' ? 1.16 : 1), l:owen.lift, owen:true });
@@ -3846,7 +5185,7 @@ function draw() {
   }
   drawLockerInterior();
   drawJeckOverlay();
-  if (!P.inLocker) {
+  if (!P.inLocker && state !== 'bossIntro') {
   drawHealthEffects();
 
   drawTorchHud();
@@ -3925,7 +5264,9 @@ function draw() {
     ctx.fillText('SCORE  ' + clockLabel(time), RW / 2, 9);
     ctx.restore();
   }
-  if (state === 'dead') {                       // JUMPSCARE: the close-up zooms in, flashes negative, tears
+  if (state === 'dead' && deathSource === 'niek') {
+    drawNiekDeathScreen();
+  } else if (state === 'dead') {                 // Lars retains his original death sequence
     const z = Math.min(1, endT * 7), j = endT < 1.3 ? rand(-7, 7) : 0, s = 170 + z * 260;
     ctx.fillStyle = endT < .25 ? '#fff' : '#000'; ctx.fillRect(0, 0, RW, RH);
     const f = IMG[(endT < 1.3 && Math.sin(endT * 40) > .5) ? 'flash' : 'near'] || IMG.flash || IMG.idle;
@@ -3952,6 +5293,12 @@ function draw() {
     const lidClosure = closure();
     const lidH = Math.max(lidClosure * RH * .52, zoomAmount * (15 + zoomScale * 12));
     if (lidH > .5) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, RW, lidH); ctx.fillRect(0, RH - lidH, RW, lidH + 1); }
+  }
+  if (state === 'bossIntro') {
+    ctx.fillStyle='rgba(4,3,8,.20)';ctx.fillRect(0,0,RW,RH);
+    const pulse=.5+.5*Math.sin(boss.clock*5);ctx.fillStyle=`rgba(255,245,230,${.012+pulse*.018})`;ctx.fillRect(0,0,RW,RH);
+    bossDialogue();
+    ctx.fillStyle='rgba(255,255,255,.8)';ctx.font='bold 7px Georgia';ctx.textAlign='center';ctx.fillText('— THE SHOT CHANGES EVERYTHING —',RW/2,RH-10);
   }
   if (lockerRenderPosition) { P.x = lockerRenderPosition.x; P.y = lockerRenderPosition.y; }
 }
@@ -3985,35 +5332,6 @@ addEventListener('keydown', e => {
   const action = actionForCode(e.code);
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) || action || /^Digit[1-3]$/.test(e.code)) e.preventDefault();
   if (e.repeat) return;
-  if (/^[a-z]$/i.test(e.key || '')) {
-    cheatBuffer = (cheatBuffer + e.key.toLowerCase()).slice(-10);
-    if (cheatBuffer.endsWith('invincible')) {
-      invincibleCheat = !invincibleCheat;
-      msg = invincibleCheat ? 'INVINCIBLE MODE ON' : 'INVINCIBLE MODE OFF';
-      msgT = 3.2;
-      beep(invincibleCheat ? 980 : 520, .15, 'triangle', .08, invincibleCheat ? 1320 : 360);
-      cheatBuffer = '';
-    } else if (cheatBuffer.endsWith('extreme')) {
-      if (unlockExtreme() && state === 'play') { beep(740, .12, 'square', .1, 1180); beep(980, .18, 'triangle', .08, 660); }
-      cheatBuffer = '';
-    } else if (cheatBuffer.endsWith('lore')) {
-      if (!loreUnlocked) { loreUnlocked = true; saveModeProgress(); renderModeSelector(); animateModeUnlock('lore'); beep(740, .12, 'square', .1, 1180); beep(980, .18, 'triangle', .08, 660); }
-      cheatBuffer = '';
-    } else if (cheatBuffer.endsWith('sandbox')) {
-      if (!sandboxUnlocked) {
-        sandboxUnlocked = true;
-        if (state !== 'play') selectedMode = 'sandbox';
-        saveModeProgress(); renderModeSelector(); animateModeUnlock('sandbox');
-        msg = 'PRIVATE SANDBOX UNLOCKED'; msgT = 2.5;
-        beep(740, .12, 'square', .1, 1180); beep(980, .18, 'triangle', .08, 660);
-      }
-      cheatBuffer = '';
-    } else if (state === 'play' && cheatBuffer.endsWith('ssadad') && !shotgun) {
-      shotgun = true; msg = 'CHEAT CODE ACCEPTED — SHOTGUN UNLOCKED'; msgT = 3;
-      beep(740, .12, 'square', .1, 1180); beep(980, .18, 'triangle', .08, 660);
-      cheatBuffer = '';
-    }
-  }
   if (panelOpen && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) return;
   if (panelOpen && action && action !== 'interact') return;
   keys[e.code] = true;
@@ -4035,10 +5353,12 @@ addEventListener('keydown', e => {
   }
   if (action === 'jump') {
     if (state === 'play') { if (!P.inLocker && P.jumpZ <= 0 && !P.crouching) { P.jumpV = 6.2; beep(115, .07, 'sine', .045, 75); thud(.055, 0); } }
-    else act();
+    else if(state==='boss' && boss && boss.mode==='fight' && boss.jumpZ<=0){boss.jumpV=7.1;boss.jumpZ=.01;bossSfx('eye');}
   }
   if (e.code === 'Enter') act();
+  if (e.code === 'Space' && state==='boss' && boss && boss.mode==='fight' && boss.jumpZ<=0){boss.jumpV=7.1;boss.jumpZ=.01;}
   if (e.code === 'KeyX' && !action && state === 'play') fireShot();
+  if (e.code === 'Space' && state === 'bossEnd') { document.body.classList.remove('boss-mode'); state='play'; shotgun=true; boss=null; lockMouse(); }
 
   if (action === 'fullscreen') document.getElementById('fsBtn').click();
   if (action === 'torch' && state === 'play' && !panelOpen) {
@@ -4051,13 +5371,14 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; zoomHeld
 cv.addEventListener('click', e => { if (panelOpen) { panelClick(e); return; } act(); if (state === 'play') lockMouse(); });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('wheel', e => {
-  if (state !== 'play') return;
+  if (state !== 'play' && state !== 'boss' && state !== 'bossIntro') return;
   if (zoomHeld) { zoomScale = clamp(zoomScale + (e.deltaY < 0 ? .12 : -.12), .7, 1.6); e.preventDefault(); return; }
-  selectedInventorySlot = (selectedInventorySlot + (e.deltaY > 0 ? 2 : 1)) % 3;
+  if(state==='play') selectedInventorySlot = (selectedInventorySlot + (e.deltaY > 0 ? 2 : 1)) % 3;
   e.preventDefault();
 }, { passive: false });
 cv.addEventListener('mousedown', e => {
-  if (e.button === 2) { if (state === 'play' && !P.inLocker) { zoomHeld = true; P.squintBlinkT = rand(1, 2); lockMouse(); } e.preventDefault(); return; }
+  if (e.button === 2) { if ((state === 'play' && !P.inLocker) || state === 'boss') { zoomHeld = true; if(state==='play')P.squintBlinkT = rand(1, 2); lockMouse(); } e.preventDefault(); return; }
+  if (state === 'boss' && e.button === 0) { bossShoot(); e.preventDefault(); return; }
   if (state === 'play' && e.button === 0) {
     if (useSelectedInventoryItem()) { e.preventDefault(); return; }
     if (shotgun) fireShot();
@@ -4065,8 +5386,10 @@ cv.addEventListener('mousedown', e => {
 });
 addEventListener('mouseup', e => { if (e.button === 2) { zoomHeld = false; P.squintBlinkT = 0; } });
 addEventListener('mousemove', e => {
-  if (document.pointerLockElement !== cv || state !== 'play' || panelOpen) return;
-  const dx = Number(e.movementX);
+  if (document.pointerLockElement !== cv) return;
+  const dx = Number(e.movementX), dy = Number(e.movementY);
+  if(state==='boss'){if(Number.isFinite(dx)&&Number.isFinite(dy))bossMouse(dx,dy);return;}
+  if ((state !== 'play' && state !== 'bossIntro') || panelOpen) return;
   if (!Number.isFinite(dx)) return;
   if (P.inLocker) {
     if (lockerUse?.phase !== 'hidden') return;
@@ -4102,7 +5425,8 @@ function frame(now) {
   if (slowT > 0) { slowT -= dt; ts = .2 + .8 * Math.pow(1 - Math.max(0, slowT) / .7, 2); } else ts = 1;
   const wasPlaying = state === 'play';
   update(dt * ts, realDt);
-  if (wasPlaying && state !== 'play') { renderModeSelector(); if (document.exitPointerLock) document.exitPointerLock(); }
+  if (wasPlaying && state !== 'play' && state !== 'bossIntro' && state !== 'boss') { renderModeSelector(); if (document.exitPointerLock) document.exitPointerLock(); }
+  if (state === 'bossEnd' && document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
   const endRunBtn = document.getElementById('endRunBtn');
   if (endRunBtn) endRunBtn.hidden = state !== 'play';
   draw(); requestAnimationFrame(frame);
